@@ -1,7 +1,7 @@
 'use strict';
 const mgu = require('./kit/mgu');
 const { background } = require('./session');
-const { draw, tabs, vehiclePane } = require('./view');
+const { draw, tabs, settingsPane } = require('./view');
 
 mgu.run({
     background,
@@ -16,7 +16,7 @@ mgu.run({
             page = index;
             return Promise.all([ctx.ui.text('BTN_PAGE', tabs[1 - page]), render()]);
         };
-        ctx.onSettingsPreview((cv, t) => vehiclePane(cv, t, ctx.background.snapshot(), ctx.settings));
+        ctx.onSettingsPreview((cv, t, row) => settingsPane(cv, t, row, ctx.settings));
         ctx.onTab(open);
         ctx.ui.onClick('BTN_PAGE', () => open(1 - page));
         ctx.loop('MAIN', 4, render);

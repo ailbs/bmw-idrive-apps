@@ -838,7 +838,7 @@ async function runInner(impl) {
          * draws them (the GPU renderer); value: text or () => text; open(): a sheet (sheet.js) shown in the settings'
          * place, its Back ('close') back to them. The HMI's own settings screen has no such row.
          */
-        /** Draw the left pane of Settings and return the x where the list begins. */
+        /** Draw details for the focused row (canvas, theme, row) and return the list start x or bounds {left, right}. */
         onSettingsPreview(draw) { ctx.settingsPreview = draw; },
         settingsRow(row) { if (row && row.label) settingsRows.push(row); },
         /** Show a sheet (sheet.js) over the page; false where it can't be (software path, other renderers). */

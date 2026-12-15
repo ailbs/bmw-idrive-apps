@@ -62,7 +62,7 @@ module.exports = async function lifecycleTest(root) {
     const { background } = require(path.join(root, 'session'));
     const events = {}, calls = [], commands = [], warnings = [];
     const app = new EventEmitter();
-    const config = { enabled: true, screen: 'centre', sides: 'both', hideDelay: 1 };
+    const config = { enabled: true, screen: 'centre', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     let failRelease = false, closed = 0;
     const session = await background({
@@ -149,7 +149,7 @@ module.exports = async function lifecycleTest(root) {
 // stale confirmation from the original reader after every interruption.
 async function interruption(background, screen, side, phase, cause) {
     const events = {}, commands = [], clients = new Set();
-    const app = new EventEmitter(), config = { screen, enabled: true, hideDelay: 2, sides: 'both' };
+    const app = new EventEmitter(), config = { screen, centreCorner: 'topRight', enabled: true, hideDelay: 2, sides: 'both' };
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const perspective = side === 7 ? 3 : 4;
     let change, panic, complete, readers = 0, cookie = 0, requests = 0;
@@ -210,7 +210,7 @@ async function interruption(background, screen, side, phase, cause) {
         await flush();
         if (cause !== 'shutdown' && cause !== 'parking') events.currentState(idle);
         await flush();
-        const expected = (screen === 'cluster' ? 'C' : 'H') + (side === 7 ? 'L' : 'R');
+        const expected = screen === 'cluster' ? (side === 7 ? 'CL' : 'CR') : 'HR';
         assert.strictEqual(requests, phase === 'checking' ? 0 : 1);
         assert.deepStrictEqual(commands, shown ? [expected, '0'] : []);
     } finally { await session.stop(); }

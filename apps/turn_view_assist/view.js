@@ -1,4 +1,5 @@
 'use strict';
+const { t: translate } = require('./kit/i18n');
 const G = require('./kit/gauges');
 const { toggle, dropdownArrow, settingPicker } = require('./kit/sheet');
 const { vehicle } = require('./vehicle');
@@ -29,7 +30,6 @@ function vehiclePane(cv, t, state, settings) {
     cv.circle(346 - w / 2, 446, 6, dot);
     cv.text(state.status, 373, 456, 29, t.text, centre);
     cv.gradientRect(717, 75, 2, 394, [[0, t.bg], [0.3, t.tick], [0.7, t.tick], [1, t.bg]]);
-    return listLeft;
 }
 
 function overview(cv, t, state, settings, sheet) {
@@ -80,4 +80,44 @@ function draw(cv, t, state, settings, page, spec, sheet) {
     if (page === 1) about(cv, t, spec);
     else overview(cv, t, state, settings, sheet);
 }
-module.exports = { draw, tabs, vehiclePane };
+// The picker can move without committing. Explain the saved setting until
+// the user confirms a different value.
+function settingsPane(cv, t, row, settings) {
+    const x = 957;
+    const line = (text, y, muted) => cv.text(text, x, y, 28, muted ? '#aeb6c2' : '#d0d5dd');
+    cv.text(row.label, x, 137, 34, t.text);
+    switch (row.key) {
+    case 'enabled':
+        line('Signal left or right to see the live view', 204);
+        line('from the camera on that side.', 249);
+        line('Live view only. No video is saved.', 323, true);
+        break;
+    case 'screen':
+        line(settings.get('screen') === 'centre' ? 'Video appears on the centre screen.' : 'Video fills the map area in the cluster.', 204);
+        line('Only one display shows video at a time.', 278, true);
+        break;
+    case 'centreCorner':
+        line('The live camera view stays in the', 204);
+        line(settings.get('centreCorner') === 'topLeft' ? 'top left of the centre screen.' : 'top right of the centre screen.', 249);
+        line('The signal selects the camera.', 323, true);
+        break;
+    case 'sides':
+        line({ both: 'Both left and right signals show video.', left: 'Only a left turn signal shows video.',
+            right: 'Only a right turn signal shows video.' }[settings.get('sides')], 204);
+        line('Hazard lights cancel the view.', 278, true);
+        break;
+    case 'hideDelay':
+        if (settings.get('hideDelay')) {
+            line('When the signal ends, live video stays', 204);
+            line(translate('on screen for {time} before closing.').replace('{time}', translate(row.value)), 249);
+        } else line('Video closes when the signal ends.', 204);
+        line('Reverse or hazard lights close the', 323, true);
+        line('view immediately.', 368, true);
+        break;
+    default:
+        if (row.value) line(row.value, 204);
+    }
+    return { left: 40, right: 870 };
+}
+
+module.exports = { draw, tabs, settingsPane };

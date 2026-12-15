@@ -3,6 +3,7 @@
 // ICAM2Proxy.currentState. A parking view, another recorder or an unknown
 // application owns the camera until it explicitly returns to idle.
 const VIEW = { left: 3, right: 4 };
+const CENTRE = { topLeft: 'HL', topRight: 'HR' };
 function mode(state) {
     if (!state) return 'unknown';
     const a = state.application;
@@ -39,7 +40,7 @@ class Camera {
 
     // Called on signal changes, camera notifications and the watchdog tick.
     // Hide synchronously, even if an old attach or changeState is in flight.
-    update(enabled, side, screen, state, now, checked = true) {
+    update(enabled, side, target, state, now, checked = true) {
         if (side !== this.side || enabled !== this.enabled) this.failed = false;
         this.enabled = enabled;
         this.side = side;
@@ -55,7 +56,8 @@ class Camera {
         this.wanted = this.allowed ? side : null;
         const live = match && this.request === this.wanted && !this.pending;
         if (live) this.confirmed = true;
-        const command = live ? (screen === 'cluster' ? 'C' : 'H') + (side === 'left' ? 'L' : 'R') : '0';
+        // Only the camera perspective follows the signal on the centre screen.
+        const command = !live ? '0' : target === 'cluster' ? (side === 'left' ? 'CL' : 'CR') : CENTRE[target];
         if (command !== this.output) {
             this.output = command;
             this.display(command);

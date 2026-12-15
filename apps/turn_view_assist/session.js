@@ -85,7 +85,8 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         if (sub && (!sub.available || now - xview.at >= 2000)) xview.state = null;
         const state = cameraState(primary, sub && xview.state);
         const checked = !!(sub && (sub.missing || (sub.available && xview.state)));
-        camera.update(allowed, side, screen, state, now, checked);
+        const target = screen === 'centre' ? settings.get('centreCorner') : 'cluster';
+        camera.update(allowed, side, target, state, now, checked);
         watchSide(allowed && !camera.failed ? side : null);
         if (camera.output === '0') endHold();
         const cluster = camera.output[0] === 'C';
@@ -118,7 +119,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
     watches.push(icam, light, gear);
     onPanic((on) => { panic = on; refresh(); });
     settings.onChange((key) => {
-        if (key === 'hideDelay' || key === 'screen') endHold();
+        if (key === 'hideDelay' || key === 'screen' || (key === 'centreCorner' && settings.get('screen') === 'centre')) endHold();
         refresh();
     });
     const tick = () => {

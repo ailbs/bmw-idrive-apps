@@ -63,9 +63,9 @@ function fit(r, s, size, w, font) {
  * A scrolling list of rows: rows = [{ label, value, kind: 'toggle'|'more'|'dropdown', on }].
  * Draws them from y0, keeps row `focus` in view (smooth), returns the rows' rects.
  */
-function list(r, t, key, rows, focus, y0, controller, picker, left = 40) {
+function list(r, t, key, rows, focus, y0, controller, picker, left = 40, end = W - 40, inset = 0) {
     // (r.extra: the page reaches lower on screen, display.js)
-    const bottom = BOTTOM + (r.extra || 0), H = bottom - y0;
+    const bottom = BOTTOM - inset + (r.extra || 0), H = bottom - y0;
     const total = rows.length * (ROW_H + GAP) - GAP;
     const fy = focus * (ROW_H + GAP);
     // st.y: where the list should be; st.show: where it is drawn (glides there, follows a finger at once).
@@ -88,7 +88,7 @@ function list(r, t, key, rows, focus, y0, controller, picker, left = 40) {
     rows.forEach((row, i) => {
         const y = y0 + i * (ROW_H + GAP) - sy;
         if (y + ROW_H < y0 || y > bottom) return;
-        const x = left, w = W - 40 - left, on = i === focus && controller;
+        const x = left, w = end - left, on = i === focus && controller;
         G.rowDivider(r, x, y + ROW_H + 3, w);
         if (on) G.focusRow(r, t, x, y, w, ROW_H);
         const cy = y + ROW_H / 2;
@@ -116,8 +116,8 @@ function list(r, t, key, rows, focus, y0, controller, picker, left = 40) {
     if (total > H) {
         // scroll position
         const bh = Math.max(40, H * H / total), by = y0 + (H - bh) * (sy / (total - H));
-        r.fillRect(W - 25, y0, 3, H, t.track);
-        r.fillRect(W - 26, by, 5, bh, '#b2b6bc');
+        r.fillRect(end + 15, y0, 3, H, t.track);
+        r.fillRect(end + 14, by, 5, bh, '#b2b6bc');
     }
     return rects;
 }
@@ -216,11 +216,12 @@ function listSheet(settings, title, opts) {
         focus: 0, picker: null,
         group: null, gfocus: 0,              // group: the group whose settings are listed (focus kept in gfocus)
         child: null,                         // an extra row's own sheet, shown in the settings' place
+        hasBack() { return !this.settings || !!this.group; },
         rows() {
             return entries(this.group).map((s) => (s.extra ? { label: s.extra.label, value: valueOf(s.extra), kind: s.extra.color ? null : 'more', color: s.extra.color }
                 : s.group && !s.key ? { label: s.group, kind: 'more' }
-                : s.type === 'bool' ? { label: s.label, kind: 'toggle', on: !!settings.get(s.key) }
-                    : { label: s.label, value: settings.display(s.key), kind: hasChoices(s) ? 'dropdown' : null }));
+                : s.type === 'bool' ? { key: s.key, label: s.label, kind: 'toggle', on: !!settings.get(s.key) }
+                    : { key: s.key, label: s.label, value: settings.display(s.key), kind: hasChoices(s) ? 'dropdown' : null }));
         },
         draw(r, t, headerFocused) {
             // (its taps through fromChild too, so its Back / 'close' comes back here)
@@ -233,11 +234,14 @@ function listSheet(settings, title, opts) {
             const rows = this.rows();
             // a switch that hid settings below the focus ("when"): the focus stays on the list
             this.focus = Math.min(this.focus, rows.length - 1);
-            const left = preview ? preview(r, t) : 40;
+            const back = this.hasBack();
+            const bounds = preview && !this.group ? preview(r, t, rows[this.focus]) : {};
+            const { left = 40, right = W - 40 } = typeof bounds === 'number' ? { left: bounds } : bounds;
             if (this.group) r.text(this.group, left + 28, TOP + 40, 32, t.text);
-            const targets = [returnButton(r, t, 'Back', !headerFocused && this.focus === -1, () => this.back())];
-            const rects = list(r, t, this.key(), rows, this.focus, TOP + 74,
-                !headerFocused && !this.picker, this.picker, left);
+            const targets = back ? [returnButton(r, t, 'Back', !headerFocused && this.focus === -1, () => this.back())] : [];
+            const inset = back ? 0 : 28;
+            const rects = list(r, t, this.key(), rows, this.focus, TOP + 74 - inset,
+                !headerFocused && (!back || !this.picker), this.picker, left, right, inset);
             if (this.picker) {
                 const anchor = rects.find(q => q.i === this.focus);
                 return this.picker.drawOptions(r, t, anchor.x + anchor.w - 28, anchor.cy, r.extra);
@@ -266,7 +270,7 @@ function listSheet(settings, title, opts) {
         move(d) {
             if (this.child) { this.child.move(d); return; }
             if (this.picker) return this.picker.move(d);
-            this.focus = G.clamp(this.focus + d, -1, this.rows().length - 1);
+            this.focus = G.clamp(this.focus + d, this.hasBack() ? -1 : 0, this.rows().length - 1);
         },
         press() {
             if (this.child) return this.fromChild(this.child.press());

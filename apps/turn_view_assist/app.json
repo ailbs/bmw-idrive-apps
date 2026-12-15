@@ -34,6 +34,8 @@
     { "key": "enabled", "type": "bool", "label": "Show side camera", "default": false },
     { "key": "screen", "type": "choice", "label": "Camera display", "default": "cluster",
       "options": [["cluster", "Instrument cluster"], ["centre", "Centre screen"]] },
+    { "key": "centreCorner", "type": "choice", "label": "Window position", "default": "topLeft",
+      "when": { "screen": "centre" }, "options": [["topLeft", "Top left"], ["topRight", "Top right"]] },
     { "key": "sides", "type": "choice", "label": "Trigger direction", "default": "both",
       "options": [["both", "Both sides"], ["left", "Left only"], ["right", "Right only"]] },
     { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 0,

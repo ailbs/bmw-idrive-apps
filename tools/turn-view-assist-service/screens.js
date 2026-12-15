@@ -140,15 +140,21 @@ class Video {
     }
 }
 
+function centreLayout(area, left) {
+    const inset = 24;
+    const w = Math.floor(Math.min(area.w * 0.44, (area.h - 2 * inset) * W / H));
+    const h = Math.round(w * H / W);
+    return { x: left ? area.x + inset : area.x + area.w - w - inset, y: area.y + inset, w, h };
+}
+
 class Centre {
     constructor(left) {
         const gpu = this.gpu = new RenderClient('turn-view-assist', console, { socket: '/run/mgu-renderd/renderd.sock' });
         this.video = new Video('/dev/shm/mgu-video-turn-view-assist-' + process.pid);
         gpu.on('ready', (screen, info) => {
             if (!info || !info.video) return console.warn('Renderer lacks video support');
-            const a = info.appArea;
-            const w = Math.floor(a.w * 0.44), h = Math.round(w * H / W);
-            gpu.place({ x: left ? a.x + 16 : a.x + a.w - w - 16, y: a.y + a.h - h - 16, w, h, scale: 1, ox: 0, oy: 0 });
+            const { x, y, w, h } = centreLayout(info.appArea, left);
+            gpu.place({ x, y, w, h, scale: 1, ox: 0, oy: 0 });
             gpu.video(1, this.video.file);
             this.op = videoOp(1, 0, 0, w, h, 12);
         });
@@ -172,4 +178,4 @@ class Centre {
 function open(command) {
     return command[0] === 'C' ? new Cluster() : new Centre(command[1] === 'L');
 }
-module.exports = { open, Video };
+module.exports = { open, Video, centreLayout };

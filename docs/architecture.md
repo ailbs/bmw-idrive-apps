@@ -6,12 +6,18 @@
 
 1. [Indicators](../apps/turn_view_assist/indicators.js) reads the light signal. [Session](../apps/turn_view_assist/session.js) combines it with the selected sides, power, gear, signal availability and camera state. The app starts with the head unit. Side views default to off. Side requests require a valid gear sample. Reverse, an invalid sample or loss of the gear service cancels the current turn.
 2. [Camera](../apps/turn_view_assist/camera.js) attaches an indirect client to ICAM2Proxy. It requests perspective 3 for left or 4 for right. Display starts only after the head unit reports DR_ACTIVE with the requested perspective. The app detaches its own client and never sends a global camera OFF command.
-3. [Link](../apps/turn_view_assist/link.js) sends the side and display selection to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
+3. [Link](../apps/turn_view_assist/link.js) sends the selected display and placement to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
 4. [Frames](../tools/turn-view-assist-service/frames.js) associates each frame with a local request. [Screens](../tools/turn-view-assist-service/screens.js) forwards frames to the cluster or centre renderer. The centre display uses a triple buffer in shared memory. No video is saved to disk.
 
 ### Camera confirmation
 
 ICAM2Proxy remains the only interface that receives requests. For an eligible turn, the app starts a read-only XView3D CurrentState subscription before sending changeState. It waits for setup, availability and a fresh sample. Only a missing installed interface configuration (signals.watch returns missing=true) permits ICAM2Proxy alone. A provider that is starting, disconnected or failing to initialize does not authorize a new request. The signal reader permits one pending getter per field and discards its reply after a newer notification, disconnect or shutdown. The subscription stays active through a live closing delay. Ending or replacing that request invalidates its samples immediately and closes the subscription, even if setup is still in progress. When ICAM2Proxy reports idle, a matching DR_ACTIVE value from XView3D can confirm an existing request. A parking view, a conflicting active perspective or an unknown primary state blocks display. Losing the optional service or missing two one-second polls invalidates its sample. A primary transition from active to idle discards an older active sample. DR_STANDBY alone never confirms a view. A camera that ignores ICAM2Proxy requests remains unsupported.
+
+## Centre screen
+
+The turn signal selects the camera perspective. The saved `centreCorner` setting selects the window independently. HL and HR place the window at the top left and top right respectively. Switching sides still withdraws the old request before sending the next one, even when the corner stays the same. Changing corners ends an active closing delay.
+
+The window keeps the 1088 × 408 (8:3) output ratio, with a 24 px inset from the top and selected edge of the renderer's application area and 12 px corners. Its width is 44% of that area, reduced if needed to fit the available height.
 
 ## Instrument cluster
 
@@ -41,6 +47,6 @@ The default package discovers language catalogs through [HMI descriptors](../kit
 
 [Shared controls](../kit/runtime/sheet.js) draw checkboxes and inline selections for Overview, Settings and the QR log. The entire row responds to a tap. The filled radio button tracks the saved value while the red highlight follows the controller. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above the row when there is more room above and the list will not fit below.
 
-The app registers its vehicle pane with `ctx.onSettingsPreview(draw)`. The callback draws the current vehicle state and returns the left edge of the settings list. The kit handles scrolling, focus and touch targets. The renderer draws the highlight behind the text. Tilt up from the first row to reach the active tab and down to return to the list.
+Overview keeps the vehicle illustration. In full-screen Settings, `ctx.onSettingsPreview(draw)` receives the canvas, theme and focused row. The app draws the description on the right and returns the left list bounds as `{left, right}`. A numeric return value still sets just the left edge. The description reflects the saved value until selection is confirmed. The kit handles scrolling, focus and touch targets. The renderer draws the highlight behind the text. Tilt up from the first row to reach the active tab and down to return to the list.
 
-Settings starts with the four camera controls. Stop all follows them, then Settings history and QR log. Back closes the current page. Stop all and restoring a history entry retain their confirmation steps. The native ID7 fallback uses BMW checkboxes and dropdowns.
+Settings starts with four camera controls and shows Window position below Camera display when the centre screen is selected. Stop all follows them, then Settings history and QR log. The Settings tab has no Back row or button. Touch a different tab or tilt left to leave. Child pages retain Back. Stop all and restoring a history entry retain their confirmation steps. The native ID7 fallback uses BMW checkboxes and dropdowns.

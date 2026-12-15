@@ -10,17 +10,20 @@ Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrumen
 
 ## Set up your view
 
-In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
+In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. On the centre screen, choose **Settings → Window position**. The window stays in the same corner for both turn directions. Only the camera view changes. Choose one display at a time.
 
 Side cameras start off. While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
 
 | Setting | Options | Default |
 | --- | --- | --- |
 | Camera display | Instrument cluster or centre screen | Instrument cluster |
+| Window position (centre screen only) | Top left or top right | Top left |
 | Trigger direction | Both sides, left only or right only | Both sides |
 | Delay after signal ends | Immediately or after 1, 2 or 3 seconds | Immediately |
 
 Tap anywhere on **Show side camera** to toggle the checkbox. Display, direction and delay choices open in place. The red highlight follows the iDrive controller. The filled circle marks the saved value. Press to confirm, or tilt left or tap outside to cancel.
+
+Full-screen Settings lists options on the left and explains the highlighted setting on the right. Tap Overview or About to switch tabs. Settings history and QR log retain a Back button.
 
 From the first row, tilt up to reach the tabs. Turn to select Overview, Settings or About and press to open it.
 

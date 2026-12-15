@@ -8,7 +8,7 @@ const { Camera, cameraState } = require(path.join(appRoot, 'camera'));
 const { background } = require(path.join(appRoot, 'session'));
 const { turnOf } = require(path.join(appRoot, 'indicators'));
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
-const { Video } = require('../tools/turn-view-assist-service/screens');
+const { Video, centreLayout } = require('../tools/turn-view-assist-service/screens');
 const { receive, W, H, SIZE } = require('../tools/turn-view-assist-service/frames');
 const idle = { application: 'OFF' };
 const active = (perspective) => ({ application: 'DR_ACTIVE', perspective });
@@ -42,13 +42,13 @@ async function cameraTest() {
     await step('left', idle);
     assert.deepStrictEqual(commands, []);
     await step('left', active(3));
-    await step('left', active(3), 'centre');
+    await step('left', active(3), 'topLeft');
     await step('right', active(3));
     assert.deepStrictEqual(commands, ['CL', 'HL', '0']);
     await step('right', idle);
     await step('right', idle);
     assert.strictEqual(calls[4][1].desiredState.perspective, 4);
-    await step('right', { application: 51, perspective: 4 }, 'centre');
+    await step('right', { application: 51, perspective: 4 }, 'topRight');
     await step('right', { application: 'RFK' });
     assert.deepStrictEqual(commands.slice(-2), ['HR', '0']);
     assert.deepStrictEqual(calls[5], ['clientDetach', { cookie: 42 }]);
@@ -76,7 +76,7 @@ async function cameraTest() {
     assert.strictEqual(race.cookie, null);
 }
 
-async function switchTest() {
+async function switchTest(target) {
     for (const [from, to, first, next] of [['left', 'right', 3, 4], ['right', 'left', 4, 3]]) {
         let release;
         const requests = [], commands = [];
@@ -85,7 +85,7 @@ async function switchTest() {
             if (method === 'changeState') requests.push(args.desiredState.perspective);
             return 42;
         }, c => commands.push(c), console);
-        const update = (side, state) => camera.update(true, side, 'cluster', state, 100);
+        const update = (side, state) => camera.update(true, side, target, state, 100);
         update(null, idle);
         await camera.pending;
         update(from, idle);
@@ -102,13 +102,18 @@ async function switchTest() {
         await camera.pending;
         update(to, active(next));
         assert.deepStrictEqual(requests, [first, next]);
-        assert.deepStrictEqual(commands, first === 3 ? ['CL', '0', 'CR'] : ['CR', '0', 'CL']);
+        const expected = {
+            cluster: first === 3 ? ['CL', '0', 'CR'] : ['CR', '0', 'CL'],
+            topLeft: ['HL', '0', 'HL'],
+            topRight: ['HR', '0', 'HR'],
+        };
+        assert.deepStrictEqual(commands, expected[target]);
     }
 }
 
 async function delayTest() {
     const app = new EventEmitter(), callbacks = {}, commands = [];
-    const config = { enabled: true, screen: 'cluster', sides: 'left', hideDelay: 1 };
+    const config = { enabled: true, screen: 'cluster', centreCorner: 'topLeft', sides: 'left', hideDelay: 1 };
     let change, panic;
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const session = await background({
@@ -225,7 +230,7 @@ function linkTest() {
 
 async function sessionTest() {
     const app = new EventEmitter(), callbacks = {}, calls = [], commands = [];
-    const config = { enabled: false, screen: 'cluster', sides: 'both', hideDelay: 0 };
+    const config = { enabled: false, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 0 };
     let change, panic, shutdowns = 0, xview, opened = 0, closed = 0;
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const ctx = {
@@ -295,7 +300,12 @@ async function sessionTest() {
         oldSample(active(4));
         assert.deepStrictEqual(commands, []);
         callbacks.currentState(active(4));
+        assert.strictEqual(commands.pop(), 'HL'); // Right camera, fixed left window.
+        const beforeMove = calls.length;
+        config.centreCorner = 'topRight';
+        change('centreCorner');
         assert.strictEqual(commands.pop(), 'HR');
+        assert.strictEqual(calls.length, beforeMove);
         assert.notStrictEqual(session.snapshot().status, 'Cluster display unavailable');
         link.status = 'ready';
         callbacks.StatusFunctionsIndicators(6);
@@ -311,7 +321,7 @@ async function sessionTest() {
         callbacks.StatusFunctionsIndicators(7);
         await wait(5);
         callbacks.currentState(active(3));
-        assert.strictEqual(commands.pop(), 'HL');
+        assert.strictEqual(commands.pop(), 'HR');
         panic(true);
         assert.strictEqual(commands.pop(), '0');
         await wait(5);
@@ -357,7 +367,7 @@ async function pendingReaderTest() {
     const app = new EventEmitter(), socket = new EventEmitter();
     const events = {}, writes = [], calls = [], readers = [];
     let change, pendingReplies = 0;
-    const config = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 1 };
+    const config = { enabled: true, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
     socket.setTimeout = () => {};
     socket.write = line => { pendingReplies++; writes.push(line.trim()); };
     socket.destroy = () => socket.emit('close');
@@ -469,6 +479,11 @@ async function pendingReaderTest() {
 }
 
 function frameTest() {
+    const area = { x: 108, y: 82, w: 1790, h: 638 };
+    assert.deepStrictEqual(centreLayout(area, true), { x: 132, y: 106, w: 787, h: 295 });
+    assert.deepStrictEqual(centreLayout(area, false), { x: 1087, y: 106, w: 787, h: 295 });
+    const short = centreLayout({ x: 0, y: 0, w: 1920, h: 288 }, true);
+    assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240 });
     let now = 0;
     const sent = [], events = [];
     const route = new Route((command) => ({
@@ -638,7 +653,7 @@ function packaging() {
 }
 (async () => {
     await cameraTest();
-    await switchTest();
+    for (const target of ['cluster', 'topLeft', 'topRight']) await switchTest(target);
     linkTest();
     await sessionTest();
     await pendingReaderTest();
