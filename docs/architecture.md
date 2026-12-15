@@ -9,6 +9,14 @@
 3. [Link](../apps/turn_view_assist/link.js) sends the side and display selection to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
 4. [Frames](../tools/turn-view-assist-service/frames.js) associates each frame with a local request. [Screens](../tools/turn-view-assist-service/screens.js) forwards frames to the cluster or centre renderer. The centre display uses a triple buffer in shared memory. No video is saved to disk.
 
+## Instrument cluster
+
+The bridge sends the unmodified 1088 × 408 atlas to the iDrive 7 map slot at (0, 0). The renderer scales it uniformly to 1280 × 480, centred in the 1088 × 480 viewport. The viewport clips 96 display pixels on each side (7.5% per side). Any additional masking or feathering depends on the instrument cluster. The app does not darken pixels or interpret the BC button.
+
+The exclusive overlay temporarily covers lower map layers. It leaves the renderer's default yield behaviour enabled and releases the navigation turn box (`guide_hold: false`). As in [Waze MapFeed](https://github.com/robertnisipeanu/idrive-apps/blob/waze-on-cluster%400.16.7/native/waze-on-cluster/src/map_feed.cpp), a waiting layer on a parked, waiting or unavailable map can send repeats instead of video. This requires both `repeat` and `fresh_ms`. Otherwise the bridge continues sending live frames. On return the renderer can wait up to 250 ms for a new frame. After a pause, the bridge reports the view as visible only once the layer is shown and a new picture has been handed to the socket. The renderer does not acknowledge individual pictures, so this cannot guarantee what is on the physical display.
+
+On a bench, check the actual edges with marked targets on both sides, cycle BC views, trigger navigation and vehicle alerts, and check that the original map returns after a signal ends. Confirm that camera details and vehicle messages remain legible on the target firmware.
+
 ## When a view closes
 
 The delay starts only if the view is already visible when the indicator turns off. Switching sides, using hazards, selecting reverse, disabling the feature, changing the delay or display, losing a signal or losing camera control ends the hold. The same settings apply to Overview and Settings.

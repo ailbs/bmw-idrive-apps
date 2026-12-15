@@ -10,7 +10,7 @@ Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrumen
 
 ## Set up your view
 
-In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The instrument cluster uses the central map area. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
+In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The instrument cluster fills the central map area, cropping about 7.5% from each side of the decoded image. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
 
 Side cameras start off. While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
 

@@ -4,17 +4,66 @@ const { ClusterRender } = require('./cluster_render_client');
 const { RenderClient, videoOp } = require('./mgu_render_client');
 const { W, H, SIZE } = require('./frames');
 
+const MAP_W = 1088, MAP_H = 480, STALL_MS = 1000;
+const inactive = new Set(['parked', 'waiting', 'unavailable']);
+
 class Cluster {
     constructor() {
         const cr = this.cr = new ClusterRender('turn-view-assist');
-        this.ref = cr.video({ target: 'map', klass: 'overlay', exclusive: true, contend: true,
-            guide_hold: false, x: 0, y: 36, w: W, h: H, vw: W, vh: H, fps: 30, stall_ms: 1000 });
-        cr.on('layer', (ref, state) => { if (ref === this.ref) this.visible = state === 'shown'; });
-        cr.on('disconnected', () => { this.visible = false; });
+        cr.on('ready', () => {
+            // The iDrive 7 map viewport clips the scaled quad about its centre.
+            // Match both axes to the height scale without editing the YUV data.
+            this.ref = cr.video({ target: 'map', klass: 'overlay', exclusive: true, contend: true,
+                guide_hold: false, x: 0, y: 0, w: MAP_W, h: MAP_H, vw: W, vh: H,
+                sx: (MAP_H / H) / (MAP_W / W), fps: 30, stall_ms: STALL_MS,
+                fresh_ms: cr.takesFreshMs ? 250 : undefined });
+        });
+        // frame() can accept a frame that is still queued behind a busy socket.
+        cr.on('frameSent', (ref) => {
+            if (ref !== this.ref) return;
+            this.frameState = 'live';
+        });
+        cr.on('layer', (ref, state) => {
+            if (ref !== this.ref) return;
+            this.layer = state;
+            this.keepWaiting();
+        });
+        cr.on('target', (name, state) => {
+            if (name !== 'map') return;
+            this.target = state;
+            this.keepWaiting();
+        });
+        cr.on('disconnected', () => {
+            // Recreate after the next hello, using that renderer's capabilities.
+            cr.drop(this.ref);
+            this.ref = this.layer = this.target = this.frameState = undefined;
+        });
         cr.on('refused', (op, ref, reason) => console.warn('Cluster', op, reason));
         cr.connect();
     }
-    frame(atlas) { this.cr.frame(this.ref, atlas); }
+    get visible() {
+        return this.layer === 'shown' && !inactive.has(this.target) && this.frameState === 'live';
+    }
+    keepWaiting() {
+        // As in MapFeed, never withhold the first frame or pause on a layer
+        // event alone. Without fresh_ms the renderer needs the latest picture.
+        if (!this.frameState || !this.cr.takesFreshMs || !this.cr.takesRepeat) return false;
+        if (this.layer !== 'waiting' || !inactive.has(this.target)) {
+            if (this.frameState === 'paused') this.frameState = 'resuming';
+            return false;
+        }
+        const now = process.uptime() * 1000;
+        if (this.frameState !== 'paused' || now - this.lastRepeat >= STALL_MS / 4) {
+            this.frameState = 'paused';
+            this.cr.repeat(this.ref);
+            this.lastRepeat = now;
+        }
+        return true;
+    }
+    frame(atlas) {
+        if (!this.ref || this.keepWaiting()) return;
+        this.cr.frame(this.ref, atlas);
+    }
     close() { this.cr.close(); }
 }
 

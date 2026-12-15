@@ -353,8 +353,9 @@ function packaging() {
     await sessionTest();
     await delayTest();
     frameTest();
+    await require('./cluster')();
     await screenTest();
     await languageTest();
     packaging();
-    console.log('OK: camera, session, frame routing, MGVF, English and Simplified Chinese UI and Store manifests');
+    console.log('OK: camera, session, frame routing, cluster map, MGVF, English and Simplified Chinese UI and Store manifests');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

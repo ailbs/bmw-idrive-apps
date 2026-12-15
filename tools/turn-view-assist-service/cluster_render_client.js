@@ -11,6 +11,7 @@
  *   const badge = cr.image({ target: 'panel', klass: 'overlay', x: 1700, y: 40, w: 160, h: 64, iw: 160, ih: 64 });
  *   cr.on('layer', (ref, state, reason) => { ... });   // shown, waiting, suspended, stalled, hidden, error
  *   cr.on('target', (name, state, holder, reason, guideDisabled, disabled) => { ... });
+ *   cr.on('frameSent', (ref) => { ... });   // passed to the socket, not a display acknowledgement
  *   cr.on('budget', (capKb, maxKb, reason) => { ... });
  *   cr.on('ready', () => cr.pixels(badge, null, rgba));   // after every (re)connect
  *   cr.connect();
@@ -208,6 +209,8 @@ class ClusterRender extends EventEmitter {
         if (ev.ev === 'hello') {
             this.backend = ev.backend;
             this.targets = ev.targets;
+            this.takesFreshMs = ev.fresh_ms === 1;
+            this.takesRepeat = ev.repeat === 1;
             this.ready = true;
             this.backoff = 0;
             this._pump();
@@ -262,6 +265,7 @@ class ClusterRender extends EventEmitter {
             const m = this.pendingFrames.get(ref);
             this.pendingFrames.delete(ref);
             if (!this.sock.write(m)) this.blocked = true;
+            if (m[4] === FRAME_T) this.emit('frameSent', ref);
         }
     }
 
@@ -274,7 +278,7 @@ class ClusterRender extends EventEmitter {
         const m = { op: 'layer', ref: ref, target: o.target, kind: l.kind };
         this._setFields(m, o);
         if (l.kind === 'video') {
-            ['vw', 'vh', 'fps', 'level_bits', 'dirty_threshold', 'settle_ms', 'stall_ms'].forEach((k) => {
+            ['vw', 'vh', 'fps', 'level_bits', 'dirty_threshold', 'settle_ms', 'stall_ms', 'fresh_ms'].forEach((k) => {
                 if (o[k] !== undefined) m[k] = o[k];
             });
             if (o.pan_blocks !== undefined) m.pan_blocks = flag(o.pan_blocks);
@@ -467,6 +471,13 @@ class ClusterRender extends EventEmitter {
         if (!sampled) this.layers.delete(ref);
         this.pendingFrames.delete(ref);
         this._send({ op: 'drop', ref: ref });
+    }
+
+    /* Keep a waiting layer alive without queuing an old picture for resume. */
+    repeat(ref) {
+        if (!this.ready || !this.takesRepeat) return;
+        this.pendingFrames.set(ref, jsonMessage({ op: 'repeat', ref: ref }));
+        this._pump();
     }
 
     frameBytes(ref) {
