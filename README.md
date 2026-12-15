@@ -10,7 +10,7 @@ Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrumen
 
 ## Set up your view
 
-In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The instrument cluster fills the central map area, cropping about 7.5% from each side of the decoded image. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
+In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
 
 Side cameras start off. While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
 
@@ -40,11 +40,17 @@ The delay keeps an existing live view open. Changing direction, turning on the h
 
 You need a BMW iDrive 7 MGU with factory Surround View and access to both individual side cameras. Front and rear cameras alone are insufficient.
 
+For the instrument cluster, set **Instrument cluster → Central display area → Map view**. Check both edges of the picture while parked. Gauges can cover additional details.
+
+If Overview shows **Cluster video busy**, another app may be using the available video channels. If Waze on cluster is showing a map on both the cluster and the head-up display, try HUD only. Turn View Assist retries every five seconds while the turn signal and video feed remain active. You can also select the centre screen.
+
 Installation uses [MGU Store](https://github.com/robertnisipeanu/mgu-store). Once a release is available from a configured source, select **Turn View Assist** and review the dependencies before installing. The video service includes the decoder. Both display services are required, even when you use just one screen. See the [dependency list and build instructions](docs/development.md).
 
 ## Acknowledgements
 
-Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) for the UI toolkit, [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) for the video and cluster components, and [MGU Store](https://github.com/robertnisipeanu/mgu-store) for distribution. The camera integration draws on [car-apps](https://github.com/IterioDev/car-apps) and [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam).
+Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) for the UI toolkit, [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) for the video and cluster components, and [MGU Store](https://github.com/robertnisipeanu/mgu-store) for distribution. The camera integration draws on [Drive Recorder in car-apps](https://github.com/IterioDev/car-apps) and [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam).
+
+Special thanks to IterioDev for [Turn View](https://github.com/IterioDev/car-apps/tree/main/apps/iteriodev_turnview). Its handling of camera state, map dimensions and busy video channels informed the instrument cluster integration.
 
 ## License
 

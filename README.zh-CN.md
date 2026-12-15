@@ -10,7 +10,7 @@
 
 ## 选好画面显示的位置
 
-在「总览」点按「显示位置」，选项会在下方展开。点选后自动保存，点列表外可取消。选择「仪表盘」，画面会等比例铺满仪表中央的地图区域，左右两边各裁去约 7.5%。选择「中控屏」，画面会出现在转向一侧的屏幕下方。一次只在一块屏幕上显示。
+在「总览」点按「显示位置」，选项会在下方展开。点选后自动保存，点列表外可取消。选择「仪表盘」，画面会等比例铺满仪表中央的地图区域。以 1088 × 480 的地图区域为例，左右各裁去约 7.5%。选择「中控屏」，画面会出现在转向一侧的屏幕下方。一次只在一块屏幕上显示。
 
 「显示侧面摄像头」默认关闭。首次开启时，请保持驻车，分别打左、右转向灯，对照车外实物核对两侧画面。如果画面停滞、方向不符或遮挡车辆提示，请关闭此功能。
 
@@ -40,11 +40,17 @@
 
 需要搭载 BMW iDrive 7 MGU 和原厂环视系统的车辆，且车机能单独调出左、右摄像头画面。只有前后摄像头的车辆不适用。
 
+使用仪表盘时，请将车机的「组合仪表 → 中央显示区域」设为「地图视图」。仪表读数还可能遮住部分画面，请在驻车时对照实物检查两侧边缘。
+
+如果总览提示「仪表视频通道已占满」，请检查其他应用是否正在使用仪表视频。比如 Waze on cluster 同时在仪表和抬头显示器上显示地图时，可以改成仅在抬头显示器上显示。转向灯仍亮且视频流持续时，转向辅助每 5 秒重试一次。也可以把转向辅助切换到中控屏。
+
 应用通过 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 安装。软件源提供可用版本后，在商店中选择「转向辅助」，核对依赖后安装。配套视频服务已包含解码器。即使只使用一块屏幕，也需要安装仪表和中控两套显示服务。详见[依赖清单和构建说明](docs/development.md)。
 
 ## 致谢
 
-感谢 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 提供车机界面工具包，感谢 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 提供视频解码和仪表显示组件，也感谢 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 提供应用分发平台。摄像头接入参考了 [car-apps](https://github.com/IterioDev/car-apps) 和 [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) 的实现。
+感谢 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 提供车机界面工具包，感谢 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 提供视频解码和仪表显示组件，也感谢 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 提供应用分发平台。摄像头接入参考了 [car-apps 中的 Drive Recorder](https://github.com/IterioDev/car-apps) 和 [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) 的实现。
+
+特别感谢 IterioDev 的 [Turn View](https://github.com/IterioDev/car-apps/tree/main/apps/iteriodev_turnview)。转向辅助在核对摄像头状态、适配仪表地图尺寸和提示视频通道占用时，借鉴了这个项目的做法。
 
 ## 开源协议
 

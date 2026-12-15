@@ -45,7 +45,10 @@ function overview(cv, t, state, settings, sheet) {
     cv.arc(x + 15, 412, 13, 15, 0, 360, t.dim);
     cv.circle(x + 15, 405, 1.9, t.dim);
     cv.line(x + 15, 411, x + 15, 419, 3, t.dim);
-    cv.text('Check both sides while parked', x + 46, 421, 24, t.dim);
+    const hint = state.status === 'Cluster video busy' ? 'Retrying every 5 s. You can use the centre screen.' :
+        state.status === 'Cluster display unavailable' ? 'Select Map view or use the centre screen.' :
+        'Check both sides while parked';
+    cv.text(hint, x + 46, 421, 24, t.dim);
     if (cv.own) {
         cv.target(listLeft, 95, listWidth, 124, () => settings.cycle('enabled', 'user'), 'enabled', 5);
         cv.target(listLeft, 221, listWidth, 124, () => sheet(displayPicker(settings)), 'screen', 5);

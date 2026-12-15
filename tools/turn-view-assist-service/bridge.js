@@ -11,13 +11,16 @@ class Route {
         this.command = '0';
     }
     get ready() { return !!this.send; }
+    // A terminal failure belongs to the current command. Keep it until
+    // withdrawal, expiry or a different display, even if the decoder restarts.
+    get failed() { return this.screen && this.screen.problem === 'unavailable'; }
     connect(send) {
         this.send = send;
-        if (this.command !== '0') send(this.request);
+        if (this.command !== '0' && !this.failed) send(this.request);
     }
     disconnect() {
         this.send = null;
-        this.select('0');
+        if (!this.failed) this.select('0');
     }
     hide() {
         if (this.screen) this.screen.close();
@@ -32,11 +35,15 @@ class Route {
             if (this.ready) this.send(command === '0' ? 0 : this.request);
         }
         this.until = this.now() + 700;
-        return !this.ready ? 'W' : this.screen && this.screen.visible ? 'V' : 'R';
+        if (this.failed) return 'E';
+        if (!this.ready) return 'W';
+        if (!this.screen) return 'R';
+        if (this.screen.problem === 'full') return 'B';
+        return this.screen.visible ? 'V' : 'R';
     }
     frame(request, atlas) {
         const now = this.now();
-        if (request !== this.request) return;
+        if (request !== this.request || this.failed) return;
         if (!this.ready || this.command === '0' || now >= this.until || now - this.start < 120) return;
         if (!this.screen) this.screen = this.open(this.command);
         this.screen.frame(atlas);
@@ -44,7 +51,7 @@ class Route {
     }
     expire() {
         if (this.now() >= this.until) this.select('0');
-        if (this.screen && this.now() - this.last > 350) this.hide();
+        if (this.screen && !this.failed && this.now() - this.last > 350) this.hide();
     }
 }
 

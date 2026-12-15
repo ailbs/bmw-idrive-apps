@@ -18,6 +18,10 @@
   "signals": {
     "de.bmw.body.Light": { "StatusFunctionsIndicators": "s" },
     "de.bmw.infrastructure.VehicleInformation": { "DataPowerTrain2": "s" },
+    "de.bmw.dass.XView3D": {
+      "_optional": "secondary camera state confirmation",
+      "CurrentState": "rs"
+    },
     "de.bmw.infotainment.video.cameraproxy.ICAM2Proxy": {
       "_methods": ["clientAttach", "changeState", "clientDetach"],
       "currentState": "rs"

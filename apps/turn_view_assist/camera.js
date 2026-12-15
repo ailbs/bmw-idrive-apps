@@ -11,6 +11,18 @@ function mode(state) {
     return 'busy';
 }
 
+// ICAM2Proxy owns the client. XView3D can report an applied view while
+// ICAM2Proxy still reads OFF. A conflicting view must never authorize video.
+function cameraState(primary, secondary) {
+    const current = mode(primary);
+    if (!secondary || current === 'busy' || current === 'unknown') return primary;
+    const other = mode(secondary);
+    if (other === 'busy') return secondary;
+    if (other !== 'active') return primary;
+    if (current === 'active' && primary.perspective !== secondary.perspective) return null;
+    return secondary;
+}
+
 class Camera {
     constructor(call, display, log) {
         this.call = call;
@@ -21,21 +33,25 @@ class Camera {
         this.pending = null;
         this.failed = false;
         this.confirmed = false;
+        this.retiring = false;
         this.output = '0';
     }
 
     // Called on signal changes, camera notifications and the watchdog tick.
     // Hide synchronously, even if an old attach or changeState is in flight.
-    update(enabled, side, screen, state, now) {
+    update(enabled, side, screen, state, now, checked = true) {
         if (side !== this.side || enabled !== this.enabled) this.failed = false;
         this.enabled = enabled;
         this.side = side;
         this.now = now;
         const status = mode(state);
         const match = status === 'active' && this.request && state.perspective === VIEW[this.request];
-        if (this.request && (status === 'busy' || (this.confirmed && !match) ||
+        // OFF can arrive before clientDetach completes. Once a request is
+        // ending, its state and timeout no longer belong to the next turn.
+        if (this.request && (!enabled || side !== this.request)) this.retiring = true;
+        if (this.request && !this.retiring && (status === 'busy' || (this.confirmed && !match) ||
             (!match && now - this.since >= 3000))) this.failed = true;
-        this.allowed = enabled && !this.failed && (status === 'idle' || !!match);
+        this.allowed = enabled && !this.retiring && !this.failed && (status === 'idle' || !!match);
         this.wanted = this.allowed ? side : null;
         const live = match && this.request === this.wanted && !this.pending;
         if (live) this.confirmed = true;
@@ -46,11 +62,12 @@ class Camera {
         }
         if (this.pending || (this.releaseFailed && now < this.releaseFailed)) return;
         // Detach only our own client. Never write OFF to the shared camera.
-        if (this.cookie !== null && (!this.allowed || (this.request && this.request !== this.wanted))) {
+        if (this.cookie !== null && !this.allowed) {
+            this.retiring = true;
             const cookie = this.cookie;
             this.issue('clientDetach', { cookie }, () => {
                 this.cookie = this.request = this.releaseFailed = null;
-                this.confirmed = false;
+                this.confirmed = this.retiring = false;
             });
         } else if (this.allowed && this.cookie === null) {
             // Warm up the indirect client before the first turn.
@@ -59,7 +76,7 @@ class Camera {
                 if (!Number.isInteger(cookie)) throw new Error('Invalid camera cookie');
                 this.cookie = cookie;
             });
-        } else if (this.wanted && !this.request) {
+        } else if (this.wanted && !this.request && checked) {
             const desiredState = { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: VIEW[side] };
             this.request = side;
             this.since = now;
@@ -67,13 +84,22 @@ class Camera {
         }
     }
 
+    async shutdown() {
+        // After the watchdog stops there is no later tick to retry a failed
+        // detach. Finish the in-flight call and release our remaining cookie.
+        await this.pending;
+        this.releaseFailed = null;
+        this.update(false, null, null, null, Date.now());
+        await this.pending;
+    }
+
     issue(method, params, accept) {
         this.pending = this.call(method, params).then(accept).catch((err) => {
             this.log.warn(method + ': ' + err.message);
-            this.failed = true;
             if (method === 'clientDetach') this.releaseFailed = this.now + 3000;
+            else if (!this.retiring) this.failed = true;
         }).then(() => { this.pending = null; });
     }
 }
 
-module.exports = { Camera, mode };
+module.exports = { Camera, mode, cameraState };

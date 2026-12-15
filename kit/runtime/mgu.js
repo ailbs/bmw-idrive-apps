@@ -727,7 +727,19 @@ async function runInner(impl) {
         .then(() => log.info('registered active (' + upMs() + ' ms)')).catch((e) => log.warn('registerActive: ' + e));
     app.on('appStatusProxyReady', active);
     // (a stop MainApp asked for is no failed start for safe boot: CONFIG_STATE starts and quick sleeps end this way)
-    app.on('shutdown', () => { log.info('shutdown requested by MainApp'); if (safeBoot) safeBoot.stopped(); setTimeout(() => process.exit(0), 200); });
+    let background = null, shuttingDown = false;
+    app.on('shutdown', () => {
+        shuttingDown = true;
+        log.info('shutdown requested by MainApp');
+        if (safeBoot) safeBoot.stopped();
+        // Preserve the SDK grace period and let an asynchronous background
+        // stop finish before exiting, including a stop during startup.
+        setTimeout(async () => {
+            try {
+                if (background && background.stop) await background.stop();
+            } finally { process.exit(0); }
+        }, 200);
+    });
     // home-screen widget: MainApp hands it over (now or whenever one is placed)
     const widget = new Widget(SPEC.startWidget);
     if (SPEC.startWidget) {
@@ -735,6 +747,7 @@ async function runInner(impl) {
         app.on('startWidgetInitialized', (rhmiApp) => { log.info('widget initialized'); widget.attach(rhmiApp); });
     }
     await app.start();
+    if (shuttingDown) return;
     active();
     // safe boot (safeboot.js): two failed starts in a row and this one is safe mode: no background work, the
     // settings' defaults in memory only, a page saying what failed
@@ -756,16 +769,17 @@ async function runInner(impl) {
     const startedOk = () => { const t = setTimeout(() => { if (safeBoot.ok()) log.info('safe boot: start ok'); }, Number(process.env.MGU_SAFE_OK_MS) || 30000); if (t.unref) t.unref(); };
     // impl.background(bg): what the app does with or without its screens (app.json "autostart": true, an app the
     // platform starts by itself); bg = { app, log, settings, signals, spec, dataDir, onPanic }. What it returns is
-    // ctx.background for impl.start.
-    let background = null;
+    // ctx.background for impl.start. Its optional stop() joins ongoing cleanup at shutdown.
     const runBackground = async () => {
         if (!(impl && impl.background)) return;
         safeBoot.step('background');
         try {
             background = await impl.background({ app, log, settings, signals: require('./signals'), spec: SPEC, dataDir: DATA_DIR, onPanic });
+            if (shuttingDown && background && background.stop) await background.stop();
         } catch (e) { safeBoot.fail(e); log.error('background start: ' + (e && e.stack || e)); }
     };
     if (!boot.safe) await runBackground();
+    if (shuttingDown) return;
     if (impl && impl.background && !app.rhmiApplication) {
         log.info('no screens for this start: running in the background');
         if (!boot.safe) startedOk();

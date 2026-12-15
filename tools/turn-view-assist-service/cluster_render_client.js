@@ -222,6 +222,12 @@ class ClusterRender extends EventEmitter {
         } else if (ev.ev === 'budget') {
             this.emit('budget', ev.cap_kb_per_s, ev.max_kb_per_s, ev.reason);
         } else if (ev.ev === 'error') {
+            // A refused layer does not exist on the server. Do not replay it
+            // after reconnect or send it a queued frame on the next drain.
+            if (ev.op === 'layer') {
+                this.layers.delete(ev.ref);
+                this.pendingFrames.delete(ev.ref);
+            }
             this.emit('refused', ev.op, ev.ref, ev.reason);
         } else if (ev.ev === 'status') {
             this.emit('status', ev.text);

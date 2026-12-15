@@ -119,6 +119,10 @@ module.exports = async function screenTest() {
         preview('', display.outRec, 0);
         await display.present('MAIN_GFX', page(0, { turn: 'left', status: 'Live video' }), () => Promise.resolve());
         preview('-left', display.outRec, 0);
+        for (const [name, status] of [['-busy', 'Cluster video busy'], ['-unavailable', 'Cluster display unavailable']]) {
+            await display.present('MAIN_GFX', page(0, { turn: 'left', status }), () => Promise.resolve());
+            preview(name, display.outRec, 0);
+        }
         await display.present('MAIN_GFX', home, () => Promise.resolve());
         knob(2);
         assert.strictEqual(display.focusTab, 0);

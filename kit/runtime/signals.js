@@ -13,6 +13,7 @@
  *       statusEngineSpeed2: (v) => rpm = v.actualValueRPMEngineCrankshaft,
  *   });
  *   sub.available  // true once the provider (the car) answers
+ *   sub.missing    // no installed config, distinct from a provider still starting
  */
 const fs = require('fs');
 const path = require('path');
@@ -56,9 +57,12 @@ function nativeTick(fn, urgent) {
 function loadConfig(iface) {
     const f = iface.replace(/\./g, '_') + '.json';
     for (const d of DIRS) {
-        try { return JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')); } catch (e) { /* next */ }
+        try { return JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')); }
+        catch (e) { if (e.code !== 'ENOENT') throw e; }
     }
-    throw new Error('no SOME/IP config for ' + iface + ' (add it to app.json "signals")');
+    const error = new Error('no SOME/IP config for ' + iface + ' (add it to app.json "signals")');
+    error.code = 'NO_INTERFACE_CONFIG';
+    throw error;
 }
 
 const watched = new Map();      // interface -> this app's watches on it
@@ -73,7 +77,7 @@ const watching = (iface) => watched.get(iface) || 0;
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
 async function watch(iface, instance, handlers, log, opts) {
-    const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
+    const res = { iface, missing: false, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
     if (!someip) { res.error = 'someip native module not available'; return res; }
     // counted from the call on (a watch still being set up counts), until it is shut down or fails
     let counted = true;
@@ -87,17 +91,39 @@ async function watch(iface, instance, handlers, log, opts) {
         // (the poll stopped too: it went on asking a proxy that was shut down)
         res.shutdown = () => { down = true; uncount(); if (poll) { clearInterval(poll); poll = null; } return Promise.resolve().then(() => p.shutdown && p.shutdown()).catch(() => {}); };
         const fields = Object.keys(handlers || {});
+        // One outstanding read per field. A newer notification or a provider
+        // disconnect invalidates its result, even across a quick reconnect.
+        const reads = new Map();
+        const receive = (f, v) => {
+            if (down) return;
+            reads.delete(f);
+            try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); }
+        };
         const fetchAll = () => fields.forEach((f) => {
+            if (down || !res.available || reads.has(f)) return;
             if (cfg.fields && cfg.fields[f] && cfg.fields[f].getter) {
-                p.getValue(f, 3000).then((v) => handlers[f](v)).catch(() => {});
+                const read = p.getValue(f, 3000);
+                reads.set(f, read);
+                read.then((v) => {
+                    if (reads.get(f) === read) receive(f, v);
+                }, () => {
+                    if (reads.get(f) === read) reads.delete(f);
+                });
             }
         });
         await nativeTick(() => {
-            try { return p.subscribeToAvailability((a) => { res.available = !!a; if (a) setImmediate(fetchAll); }); } catch (e) { return null; /* older binding */ }
+            try {
+                return p.subscribeToAvailability((a) => {
+                    if (down) return;
+                    res.available = !!a;
+                    if (a) setImmediate(fetchAll);
+                    else reads.clear();
+                });
+            } catch (e) { return null; /* older binding */ }
         });
         for (const f of fields) {
             try {
-                await nativeTick(() => p.subscribe({ name: f, onReceive: (v) => { try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); } } }));
+                await nativeTick(() => p.subscribe({ name: f, onReceive: v => receive(f, v) }));
             } catch (e) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
@@ -106,6 +132,7 @@ async function watch(iface, instance, handlers, log, opts) {
         if (opts && opts.pollMs && !down) poll = setInterval(() => { if (res.available) setImmediate(fetchAll); }, opts.pollMs);
     } catch (e) {
         uncount();
+        res.missing = e.code === 'NO_INTERFACE_CONFIG';
         res.error = String(e);
         if (log) log.warn('signals ' + iface + ': ' + e);
     }

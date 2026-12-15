@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const EventEmitter = require('events');
 const appRoot = path.resolve('dist/turn_view_assist/source/javascript');
-const { Camera } = require(path.join(appRoot, 'camera'));
+const { Camera, cameraState } = require(path.join(appRoot, 'camera'));
 const { background } = require(path.join(appRoot, 'session'));
 const { turnOf } = require(path.join(appRoot, 'indicators'));
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
@@ -20,6 +20,13 @@ async function cameraTest() {
     assert.strictEqual(turnOf(1), 'both');
     assert.strictEqual(turnOf('WARNBLINKEN_MANUELL'), 'both');
     assert.strictEqual(turnOf(0), null);
+    const parking = { application: 'RFK' };
+    assert.strictEqual(cameraState(idle, parking), parking);
+    assert.strictEqual(cameraState(parking, active(3)), parking);
+    assert.strictEqual(cameraState(active(3), active(4)), null);
+    assert.strictEqual(cameraState(undefined, active(3)), undefined);
+    assert.deepStrictEqual(cameraState(active(3), idle), active(3));
+    assert.deepStrictEqual(cameraState(idle, active(4)), active(4));
     const calls = [], commands = [];
     const camera = new Camera(async (name, args) => { calls.push([name, args]); return { cookie: 42 }; },
         (cmd) => commands.push(cmd), console);
@@ -69,6 +76,36 @@ async function cameraTest() {
     assert.strictEqual(race.cookie, null);
 }
 
+async function switchTest() {
+    for (const [from, to, first, next] of [['left', 'right', 3, 4], ['right', 'left', 4, 3]]) {
+        let release;
+        const requests = [], commands = [];
+        const camera = new Camera(async (method, args) => {
+            if (method === 'clientDetach') return new Promise(resolve => { release = resolve; });
+            if (method === 'changeState') requests.push(args.desiredState.perspective);
+            return 42;
+        }, c => commands.push(c), console);
+        const update = (side, state) => camera.update(true, side, 'cluster', state, 100);
+        update(null, idle);
+        await camera.pending;
+        update(from, idle);
+        await camera.pending;
+        update(from, active(first));
+        update(to, active(first));
+        update(to, idle); // OFF notification arrives before detach completes
+        assert.deepStrictEqual(requests, [first]);
+        release();
+        await camera.pending;
+        update(to, idle);
+        await camera.pending;
+        update(to, idle);
+        await camera.pending;
+        update(to, active(next));
+        assert.deepStrictEqual(requests, [first, next]);
+        assert.deepStrictEqual(commands, first === 3 ? ['CL', '0', 'CR'] : ['CR', '0', 'CL']);
+    }
+}
+
 async function delayTest() {
     const app = new EventEmitter(), callbacks = {}, commands = [];
     const config = { enabled: true, screen: 'cluster', sides: 'left', hideDelay: 1 };
@@ -80,11 +117,14 @@ async function delayTest() {
         signals: {
             async watch(name, instance, handlers) {
                 Object.assign(callbacks, handlers);
-                return { available: true, proxy: {}, shutdown() {} };
+                // A car without the optional ECU interface still uses the proxy.
+                const missing = name === 'de.bmw.dass.XView3D';
+                return { available: !missing, missing, proxy: missing ? null : {}, shutdown() {} };
             },
             async call() { return 11; },
         },
     }, link);
+    callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
     const turn = callbacks.StatusFunctionsIndicators;
     async function show() {
         turn(0);
@@ -133,10 +173,60 @@ async function delayTest() {
     } finally { app.emit('shutdown'); }
 }
 
+function linkTest() {
+    const net = require('net');
+    const { Link } = require(path.join(appRoot, 'link'));
+    const socket = new EventEmitter();
+    socket.setTimeout = () => {};
+    socket.write = () => {};
+    const createConnection = net.createConnection;
+    let unavailable = 0;
+    const link = new Link(console, () => { unavailable++; });
+    try {
+        net.createConnection = () => socket;
+        link.tick(true, 1);
+        socket.emit('connect');
+        link.send('CL');
+        socket.emit('data', Buffer.from('RB'));
+        assert.strictEqual(link.status, 'clusterFull');
+        assert.strictEqual(unavailable, 0);
+        link.send('CL');
+        socket.emit('data', Buffer.from('E'));
+        assert.strictEqual(link.status, 'clusterUnavailable');
+        assert.strictEqual(unavailable, 1);
+        link.send('CL');
+        link.send('CL');
+        socket.emit('data', Buffer.from('RV'));
+        assert.strictEqual(link.status, 'visible');
+        link.send('CL');
+        link.send('CL');
+        link.send('HL');
+        assert.strictEqual(link.status, 'ready');
+        socket.emit('data', Buffer.from('V')); // late cluster acknowledgement
+        assert.strictEqual(link.status, 'ready');
+        socket.emit('data', Buffer.from('ER')); // stale refusal plus current reply
+        assert.strictEqual(unavailable, 1);
+        assert.strictEqual(link.status, 'ready');
+        link.send('HL');
+        socket.emit('data', Buffer.from('V'));
+        assert.strictEqual(link.status, 'visible');
+        link.send('HL');
+        assert.strictEqual(link.status, 'visible');
+        link.send('0');
+        link.send('HL');
+        socket.emit('data', Buffer.from('VV'));
+        assert.strictEqual(link.status, 'ready');
+        socket.emit('close');
+        assert.strictEqual(link.status, 'offline');
+    } finally {
+        net.createConnection = createConnection;
+    }
+}
+
 async function sessionTest() {
     const app = new EventEmitter(), callbacks = {}, calls = [], commands = [];
     const config = { enabled: false, screen: 'cluster', sides: 'both', hideDelay: 0 };
-    let change, panic, shutdowns = 0;
+    let change, panic, shutdowns = 0, xview, opened = 0, closed = 0;
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const ctx = {
         app, log: console, onPanic(fn) { panic = fn; },
@@ -144,24 +234,70 @@ async function sessionTest() {
         signals: {
             async watch(name, instance, handlers) {
                 Object.assign(callbacks, handlers);
-                return { available: true, proxy: {}, shutdown: () => { shutdowns++; } };
+                const sub = { available: true, proxy: {}, shutdown: () => { shutdowns++; } };
+                if (name === 'de.bmw.dass.XView3D') {
+                    assert.strictEqual(opened, closed, 'overlapping XView3D readers');
+                    opened++;
+                    sub.shutdown = () => { closed++; };
+                    xview = sub;
+                    handlers.CurrentState(idle);
+                }
+                return sub;
             },
-            async call(p, method, args) { calls.push(method); return 8; },
+            async call(p, method, args) {
+                if (xview) assert.notStrictEqual(p, xview.proxy);
+                calls.push(method);
+                return 8;
+            },
         },
     };
     const session = await background(ctx, link);
+    callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
     try {
         callbacks.currentState(idle);
         callbacks.StatusFunctionsIndicators(7);
         assert.deepStrictEqual(calls, []);
+        assert.strictEqual(opened, 0);
         config.enabled = true; change();
+        await wait(5);
+        assert.strictEqual(opened, 0, 'idle must not poll');
+        callbacks.StatusFunctionsIndicators(8);
+        await wait(5);
+        // The proxy is still OFF. Only a matching, active ECU view confirms.
+        callbacks.CurrentState({ application: 'DR_STANDBY', perspective: 4 });
+        assert.deepStrictEqual(commands, []);
+        callbacks.CurrentState(active(4));
+        assert.deepStrictEqual(commands, ['CR']);
+        link.status = 'clusterFull';
+        callbacks.StatusFunctionsIndicators(8);
+        assert.strictEqual(session.snapshot().status, 'Cluster video busy');
+        assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+        assert.strictEqual(closed, 0);
+        const oldSample = callbacks.CurrentState;
+        link.status = 'clusterUnavailable';
+        callbacks.StatusFunctionsIndicators(8);
+        assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
+        assert.deepStrictEqual(commands.splice(0), ['CR', '0']);
+        assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
+        await wait(5);
+        assert.strictEqual(closed, 1);
+        link.status = 'ready'; // acknowledgement of the stop command
+        callbacks.currentState(idle);
+        callbacks.StatusFunctionsIndicators(8);
+        oldSample(active(4));
+        assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
+        assert.strictEqual(calls.length, 3);
+        assert.strictEqual(opened, 1);
+        config.screen = 'centre'; change('screen');
         await wait(5);
         callbacks.StatusFunctionsIndicators(8);
         await wait(5);
+        oldSample(active(4));
+        assert.deepStrictEqual(commands, []);
         callbacks.currentState(active(4));
-        assert.deepStrictEqual(commands, ['CR']);
-        config.screen = 'centre'; change();
         assert.strictEqual(commands.pop(), 'HR');
+        assert.notStrictEqual(session.snapshot().status, 'Cluster display unavailable');
+        link.status = 'ready';
         callbacks.StatusFunctionsIndicators(6);
         assert.strictEqual(commands.pop(), '0');
         await wait(5);
@@ -169,6 +305,7 @@ async function sessionTest() {
         callbacks.StatusFunctionsIndicators(7);
         assert.strictEqual(session.snapshot().status, 'Reverse gear');
         callbacks.currentState(idle);
+        xview.available = false;
         callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
         await wait(5);
         callbacks.StatusFunctionsIndicators(7);
@@ -179,9 +316,156 @@ async function sessionTest() {
         assert.strictEqual(commands.pop(), '0');
         await wait(5);
         assert.strictEqual(calls.pop(), 'clientDetach');
+
+        // Invalidate a secondary confirmation on service loss, staleness,
+        // a parking request or an explicit release by the primary proxy.
+        callbacks.currentState(idle);
+        panic(false);
+        for (const cause of ['offline', 'stale', 'parking', 'released']) {
+            await wait(5); // finish the previous detach before a new signal
+            callbacks.StatusFunctionsIndicators(0);
+            await wait(5);
+            assert.strictEqual(opened, closed);
+            callbacks.StatusFunctionsIndicators(8);
+            await wait(5);
+            callbacks.CurrentState(active(4));
+            assert.strictEqual(commands.pop(), 'HR', cause);
+            if (cause === 'offline') xview.available = false;
+            if (cause === 'parking') callbacks.CurrentState({ application: 'RFK' });
+            if (cause === 'released') {
+                callbacks.currentState(active(4));
+                callbacks.currentState(idle);
+            }
+            const clock = Date.now;
+            try {
+                if (cause === 'stale') Date.now = () => clock() + 2001;
+                callbacks.StatusFunctionsIndicators(8);
+                assert.strictEqual(commands.pop(), '0', cause);
+            } finally { Date.now = clock; }
+        }
     } finally { app.emit('shutdown'); }
     await wait(10);
     assert.strictEqual(shutdowns, 4);
+    assert.strictEqual(opened, closed);
+    assert(calls.every(method => ['clientAttach', 'changeState', 'clientDetach'].includes(method)));
+}
+
+async function pendingReaderTest() {
+    // Drive the actual Link so the terminal response must close the camera
+    // synchronously, without another vehicle signal or watchdog tick.
+    const net = require('net'), connect = net.createConnection;
+    const app = new EventEmitter(), socket = new EventEmitter();
+    const events = {}, writes = [], calls = [], readers = [];
+    let change, pendingReplies = 0;
+    const config = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 1 };
+    socket.setTimeout = () => {};
+    socket.write = line => { pendingReplies++; writes.push(line.trim()); };
+    socket.destroy = () => socket.emit('close');
+    net.createConnection = () => socket;
+    try {
+        const session = await background({
+            app, log: console, onPanic() {},
+            settings: { get: key => config[key], onChange(fn) { change = fn; } },
+            signals: {
+                async watch(name, instance, handlers) {
+                    if (name === 'de.bmw.dass.XView3D') {
+                        return new Promise(resolve => readers.push({ resolve, sample: handlers.CurrentState }));
+                    }
+                    Object.assign(events, handlers);
+                    return { available: true, proxy: {}, shutdown() {} };
+                },
+                async call(proxy, method) { calls.push(method); return 12; },
+            },
+        });
+        const reply = code => {
+            assert(pendingReplies > 0);
+            const bytes = Buffer.from(code.repeat(pendingReplies));
+            pendingReplies = 0;
+            socket.emit('data', bytes);
+        };
+        socket.emit('connect');
+        reply('R');
+        events.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
+        const turn = events.StatusFunctionsIndicators;
+        let closed = 0;
+        async function start() {
+            events.currentState(idle);
+            await wait(5);
+            turn(7);
+            await wait(5);
+            return readers.shift();
+        }
+        const available = () => ({ available: true, shutdown() { closed++; } });
+        const cancelled = await start();
+        assert(!calls.includes('changeState'), 'must wait for XView3D setup');
+        turn(0);
+        cancelled.sample(active(3));
+        cancelled.resolve(available());
+        await wait(5);
+        assert.strictEqual(closed, 1);
+        assert(!calls.includes('changeState'));
+
+        const reader = await start();
+        const provider = available();
+        provider.available = false;
+        reader.resolve(provider);
+        await wait(5);
+        assert(!calls.includes('changeState'), 'the provider may still be starting');
+        provider.available = true;
+        events.currentState(idle);
+        await wait(5);
+        assert(!calls.includes('changeState'), 'must wait for first ECU sample');
+        reader.sample({ application: 'RFK' });
+        await wait(5);
+        assert(!calls.includes('changeState'), 'parking has priority');
+        provider.available = false;
+        events.currentState(idle);
+        await wait(5);
+        events.currentState(idle);
+        assert(!calls.includes('changeState'), 'losing an occupied provider must not bypass preflight');
+        provider.available = true;
+        reader.sample(idle);
+        await wait(5);
+        events.currentState(idle);
+        await wait(5);
+        assert.strictEqual(calls[calls.length - 1], 'changeState');
+        events.currentState(active(3));
+        assert.strictEqual(writes.pop(), 'CL');
+        reply('B');
+        assert.strictEqual(calls[calls.length - 1], 'changeState');
+        events.StatusFunctionsIndicators(7);
+        // The next control heartbeat receives the terminal refusal.
+        await wait(215);
+        reply('E');
+        assert.strictEqual(writes.pop(), '0');
+        assert.strictEqual(calls[calls.length - 1], 'clientDetach');
+        assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
+        await wait(5);
+        assert.strictEqual(closed, 2);
+        reply('R');
+        events.currentState(idle);
+        turn(7);
+        assert.strictEqual(calls[calls.length - 1], 'clientDetach');
+        turn(0);
+        const next = await start();
+        next.sample(idle);
+        next.resolve(available());
+        await wait(5);
+        events.currentState(active(3));
+        assert.strictEqual(writes.pop(), 'CL');
+        reply('V');
+        turn(7);
+        assert.strictEqual(session.snapshot().status, 'Live video');
+        config.screen = 'centre';
+        change('screen');
+        assert.strictEqual(writes.pop(), 'HL');
+        turn(0);
+        assert.strictEqual(writes.pop(), '0', 'new display has not shown a frame yet');
+        assert.notStrictEqual(session.snapshot().status, 'Closing soon');
+    } finally {
+        app.emit('shutdown');
+        net.createConnection = connect;
+    }
 }
 
 function frameTest() {
@@ -292,6 +576,8 @@ async function languageTest() {
         },
     }, { async refreshLanguage() { changes.push(i18n.getLanguage()); } }, { info() {}, warn: assert.fail });
     assert.strictEqual(i18n.t('Turn View Assist'), '转向辅助');
+    assert.strictEqual(i18n.t('Cluster video busy'), '仪表视频通道已占满');
+    assert.strictEqual(i18n.t('Cluster display unavailable'), '仪表显示不可用');
     assert.strictEqual(i18n.t('2 changes kept'), '2 项更改已保存');
     notify('DEUTSCH');
     notify('UNKNOWN');
@@ -345,12 +631,18 @@ function packaging() {
     }
     assert.deepStrictEqual(pkg.mguHmi, ['ID7']);
     const manifest = require(path.join(appRoot, '../manifest.json'));
+    assert.deepStrictEqual(manifest.proxies['de.bmw.dass.XView3D'],
+        { instances: '1', attributes: { CurrentState: 'rs' } });
     assert.deepStrictEqual(manifest.proxies['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy'].methods,
         ['clientAttach', 'changeState', 'clientDetach']);
 }
 (async () => {
     await cameraTest();
+    await switchTest();
+    linkTest();
     await sessionTest();
+    await pendingReaderTest();
+    await require('./lifecycle')(appRoot);
     await delayTest();
     frameTest();
     await require('./cluster')();
