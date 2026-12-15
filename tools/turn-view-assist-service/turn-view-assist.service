@@ -1,0 +1,18 @@
+[Unit]
+Description=Turn View Assist video routing
+Requires=turn-view-assist.socket
+After=turn-view-assist.socket
+Wants=turn-view-assist-decoder.service
+RequiresMountsFor=/var/opt
+
+[Service]
+# The centre display's layer belongs to a system tool. The app stays unprivileged.
+Group=hmi_5000
+RuntimeDirectory=turn-view-assist
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/node /var/opt/turn-view-assist-service/current/bridge.js
+NoNewPrivileges=yes
+LimitCORE=1
+MemoryLimit=128M
+Restart=on-failure
+RestartSec=3

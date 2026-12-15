@@ -1,0 +1,51 @@
+# 转向辅助 · Turn View Assist
+
+[English](README.md) · **简体中文**
+
+转向辅助让你在 BMW iDrive 7 的仪表盘或中控屏上查看车身两侧的实时画面。打左转向灯，屏幕显示左侧画面。打右转向灯，画面随之切到右侧。
+
+![总览，当前选择仪表盘](docs/images/overview-zh-CN.png)
+
+> **测试版** · 目前尚未经过实车验证，仅供台架或驻车测试。本文图片均为软件预览。
+
+## 选好画面显示的位置
+
+在「总览」点按「显示位置」，选项会在下方展开。点选后自动保存，点列表外可取消。选择「仪表盘」，画面会出现在仪表中央的地图区域。选择「中控屏」，画面会出现在转向一侧的屏幕下方。一次只在一块屏幕上显示。
+
+「显示侧面摄像头」默认关闭。首次开启时，请保持驻车，分别打左、右转向灯，对照车外实物核对两侧画面。如果画面停滞、方向不符或遮挡车辆提示，请关闭此功能。
+
+| 设置 | 可选项 | 默认值 |
+| --- | --- | --- |
+| 显示位置 | 仪表盘、中控屏 | 仪表盘 |
+| 触发方向 | 左右两侧、仅左侧、仅右侧 | 左右两侧 |
+| 转向灯关闭后延迟收起 | 立即收起，或延迟 1、2、3 秒 | 立即收起 |
+
+点按开关所在行即可启用或关闭。显示位置、收起延迟和触发方向都在当前页展开。蓝色勾选表示已保存的选项，红框表示旋钮焦点。转动 iDrive 旋钮浏览，按下确认，向左拨动取消。
+
+界面跟随车机语言，支持简体中文和英文，其他语言默认显示英文。
+
+延迟收起只会延长当前实时画面的显示时间。反向打灯、开启双闪或挂入倒挡时，延迟会立即结束。应用不录制视频。
+
+<details>
+<summary>查看设置和关于页面</summary>
+
+![设置](docs/images/settings-zh-CN.png)
+![关于](docs/images/about-zh-CN.png)
+
+</details>
+
+## 适用车型与安装
+
+需要搭载 BMW iDrive 7 MGU 和原厂环视系统的车辆，且车机能单独调出左、右摄像头画面。只有前后摄像头的车辆不适用。
+
+应用通过 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 安装。软件源提供可用版本后，在商店中选择「转向辅助」，核对依赖后安装。配套视频服务已包含解码器。即使只使用一块屏幕，也需要安装仪表和中控两套显示服务。详见[依赖清单和构建说明](docs/development.md)。
+
+## 致谢
+
+感谢 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 提供车机界面工具包，感谢 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 提供视频解码和仪表显示组件，也感谢 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 提供应用分发平台。摄像头接入参考了 [car-apps](https://github.com/IterioDev/car-apps) 和 [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) 的实现。
+
+## 开源协议
+
+应用采用 [MIT 许可证](LICENSE)，独立视频解码器采用 [GPL-3.0-or-later](native/LICENSE)。其他组件和字体的来源及许可见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+[项目架构](docs/architecture.md) · [开发指南](docs/development.md)

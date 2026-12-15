@@ -1,0 +1,51 @@
+# Turn View Assist
+
+**English** · [简体中文](README.zh-CN.md)
+
+Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrument cluster or centre screen. Signal left to see the left side of the car. Signal right to see the right side.
+
+![Overview with the instrument cluster selected](docs/images/overview-en.png)
+
+> **Experimental** · This build has not been tested in a vehicle. Use it only on a test bench or while parked. The images here are software previews.
+
+## Set up your view
+
+In **Overview**, select **Camera display** to open the dropdown. Choose a display to save it, or tap outside the list to cancel. The instrument cluster uses the central map area. The centre screen shows a smaller view on the side you signal. Choose one display at a time.
+
+Side cameras start off. While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
+
+| Setting | Options | Default |
+| --- | --- | --- |
+| Camera display | Instrument cluster or centre screen | Instrument cluster |
+| Trigger direction | Both sides, left only or right only | Both sides |
+| Delay after signal ends | Immediately or after 1, 2 or 3 seconds | Immediately |
+
+Tap a switch row to toggle it. Display, delay and direction choices open in place. The blue check marks the saved value. Turn the iDrive controller to move the red outline, press to confirm or tilt left to cancel.
+
+The interface follows the head unit language. It displays Simplified Chinese on a Simplified Chinese system and English for all other languages.
+
+The delay keeps an existing live view open. Changing direction, turning on the hazard lights or selecting reverse cancels the delay. The app does not record video.
+
+<details>
+<summary>Preview Settings and About</summary>
+
+![Settings](docs/images/settings-en.png)
+![About](docs/images/about-en.png)
+
+</details>
+
+## Compatibility and installation
+
+You need a BMW iDrive 7 MGU with factory Surround View and access to both individual side cameras. Front and rear cameras alone are insufficient.
+
+Installation uses [MGU Store](https://github.com/robertnisipeanu/mgu-store). Once a release is available from a configured source, select **Turn View Assist** and review the dependencies before installing. The video service includes the decoder. Both display services are required, even when you use just one screen. See the [dependency list and build instructions](docs/development.md).
+
+## Acknowledgements
+
+Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) for the UI toolkit, [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) for the video and cluster components, and [MGU Store](https://github.com/robertnisipeanu/mgu-store) for distribution. The camera integration draws on [car-apps](https://github.com/IterioDev/car-apps) and [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam).
+
+## License
+
+The app is available under the [MIT License](LICENSE). The standalone decoder is licensed under [GPL-3.0-or-later](native/LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the other components and fonts.
+
+[Architecture](docs/architecture.md) · [Development](docs/development.md)

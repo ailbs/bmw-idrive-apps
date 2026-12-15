@@ -1,0 +1,8 @@
+Turn View Assist by ailbs
+The application and its adapted iDrive 7 App Kit include MIT-licensed work
+from https://github.com/cauliflowermossgrape/idrive7-apps (410cd78).
+See LICENSE for the complete notice, including the shared Chinese translations.
+
+The bundled font atlases use Ubuntu (Canonical Ltd., Ubuntu Font Licence 1.0)
+and Noto Sans SC (SIL Open Font License 1.1). See kit/fonts/UFL-Ubuntu.txt
+and kit/fonts/OFL-NotoSansSC.txt.

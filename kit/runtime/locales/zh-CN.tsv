@@ -1,0 +1,117 @@
+# English	简体中文
+# Navigation and camera views
+Overview	总览
+Settings	设置
+Back	返回
+Done	完成
+Close	关闭
+Version	版本
+On	开启
+Off	关闭
+Ready	就绪
+Left	左侧
+Right	右侧
+Next page	下一页
+Previous page	上一页
+(default)	（默认）
+Turn View Assist	转向辅助
+Show side camera	显示侧面摄像头
+Camera display	显示位置
+Instrument cluster	仪表盘
+Centre screen	中控屏
+Vehicle signal unavailable	车辆信号不可用
+Reverse gear	倒车中
+Waiting for video service	等待视频服务
+Camera unavailable	摄像头不可用
+Hazard lights	双闪开启
+Camera in use	摄像头已占用
+Live video	实时画面
+Waiting for camera	等待摄像头
+Check both sides while parked	请在驻车时检查左右画面
+About	关于
+Author	作者
+Delay after signal ends	转向灯关闭后延迟收起
+Immediately	立即收起
+Trigger direction	触发方向
+Both sides	左右两侧
+Left only	仅左侧
+Right only	仅右侧
+Closing soon	延迟收起中
+The turn signal opens the camera on that side.	打转向灯时，自动显示同侧摄像头的实时画面。
+Live view only. No video is saved.	仅显示实时画面，不保存视频。
+Requires Surround View	需要原厂环视摄像头
+Platform	适用平台
+1 s	1 秒
+2 s	2 秒
+3 s	3 秒
+
+# Settings history, stop and recovery
+while starting	启动时
+in its background work	在后台任务中
+drawing its first screen	绘制首个界面时
+soon after starting	启动后不久
+The app	应用
+Went back	已返回
+Reset to defaults	恢复默认设置
+Safe mode reset	安全模式重置
+Try normal start again	尝试正常启动
+Starting normally ...	正在正常启动…
+Press again: reset all settings	再按一次：重置全部设置
+Reset settings to defaults	将设置恢复为默认值
+Press again within 5 s to reset. Your settings now are kept in Settings history.	5 秒内再按一次即可重置。你当前的设置会保存在设置历史中。
+Settings reset to defaults (	设置已恢复默认（
+changed; the old ones are in Settings history). Now Try normal start again.	项更改，原设置已保存在设置历史中）。请尝试正常启动。
+Log as QR	日志二维码
+Safe mode	安全模式
+failed to start	启动失败
+times in a row, so it started with the basics only.	次，因此只以基础功能启动。
+not known	未知
+WHERE IT FAILED	失败位置
+A SETTING IT NAMES	相关设置
+none was caught (it stopped or hung)	未记录到错误（应用已停止或无响应）
+Nothing runs in the background now, and your saved settings are untouched until you choose.	后台任务已停止，保存的设置保持不变。
+Only my changes	仅显示我的更改
+Press again to go back	再按一次即可还原
+Go back to before this	还原到此更改之前
+The last	最近
+changes, newest first. Going back is kept here too, so it can be undone.	项更改，最新的在前。还原操作也可撤销。
+No changes yet. Every change to a setting is kept here, with what it was before.	暂无更改。每次设置更改都会连同原值记录在这里。
+Back to how it was before that change (	还原到该更改之前的状态（
+This is at the top now, so it can be undone.	此记录现在位于最上方，因此可以撤销。
+Nothing to change: the settings are already like that.	无需更改：设置本来就是这样。
+Nothing is sent to the car.  Tap here to resume	已停止向车辆发送任何内容。点按此处恢复
+Stop all	全部停止
+press to resume	按下恢复
+Press again to stop every app	再按一次即可停止所有应用
+Stops every app's work on the car	停止所有应用对车辆的操作
+changes kept	项更改已保存
+Settings history	设置历史
+Safe mode: Try normal start again	安全模式：再次尝试正常启动
+app start (until it can draw)	应用启动（直到能绘制界面）
+You	你
+setting	项设置
+WHEN	时间
+THE ERROR	错误信息
+WHAT YOU CAN DO	可用操作
+none	无
+from	来自
+more	更多
+
+# Log viewer
+QR log	日志二维码
+The app's log as codes to photograph	拍下二维码查看应用日志
+Previous	上一页
+Next	下一页
+Refresh	刷新
+Page	页面
+of	共
+Size	大小
+Large	大
+Medium	中
+Small	小
+Take a photo of every page and add	请拍下每一页的二维码，
+the photos to your issue on GitHub.	将图片添加到 GitHub 问题中。
+The newest lines are on page 1.	第 1 页显示最新日志。
+Small: more text per code, hold the phone steady.	小码可显示更多内容，请保持手机稳定。
+Large: easiest to scan, more pages.	大码方便扫描，但页数更多。
+Too hard to scan? Try Size: Large.	无法扫描时，请选择大码。

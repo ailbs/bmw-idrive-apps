@@ -1,0 +1,11 @@
+[Unit]
+Description=Turn View Assist display control
+
+[Socket]
+ListenStream=/run/turn-view-assist.sock
+SocketGroup=tm_oap_app
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

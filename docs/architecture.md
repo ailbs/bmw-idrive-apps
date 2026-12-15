@@ -1,0 +1,28 @@
+# Architecture
+
+[English overview](../README.md) · [中文介绍](../README.zh-CN.md) · [Development](development.md)
+
+## From turn signal to screen
+
+1. [Indicators](../apps/turn_view_assist/indicators.js) reads the light signal. [Session](../apps/turn_view_assist/session.js) combines it with the selected sides, power, gear, signal availability and camera state. The app starts with the head unit. Side views default to off.
+2. [Camera](../apps/turn_view_assist/camera.js) attaches an indirect client to ICAM2Proxy. It requests perspective 3 for left or 4 for right. Display starts only after the head unit reports DR_ACTIVE with the requested perspective. The app detaches its own client and never sends a global camera OFF command.
+3. [Link](../apps/turn_view_assist/link.js) sends the side and display selection to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
+4. [Frames](../tools/turn-view-assist-service/frames.js) associates each frame with a local request. [Screens](../tools/turn-view-assist-service/screens.js) forwards frames to the cluster or centre renderer. The centre display uses a triple buffer in shared memory. No video is saved to disk.
+
+## When a view closes
+
+The delay starts only if the view is already visible when the indicator turns off. Switching sides, using hazards, selecting reverse, disabling the feature, changing the delay or display, losing a signal or losing camera control ends the hold. The same settings apply to Overview and Settings.
+
+The bridge waits 120 ms after switching, hides a stalled view after 350 ms without a frame and expires a control request after 700 ms without renewal. Request IDs discard frames from earlier local sessions. They cannot identify a late image from the previous side if the camera transmits it under the new request. Verify this with marked left and right targets before any driving tests.
+
+## Interface and language
+
+[Main](../apps/turn_view_assist/main.js) and [View](../apps/turn_view_assist/view.js) connect Overview, Settings and About to the shared kit. [Vehicle](../apps/turn_view_assist/vehicle.js) draws the direction indicator. The kit provides the touch and controller interaction, settings persistence and native menu fallback.
+
+The default package discovers language catalogs through [HMI descriptors](../kit/localization/hmi-locales/). The initial display language and subsequent notifications select the runtime text. The builder generates the native BMW menu bundles separately. Unmapped regions receive English strings. The Store reads its own titles and descriptions from the two manifests.
+
+## Controls
+
+[Shared controls](../kit/runtime/sheet.js) draw switches and inline selections for Overview, Settings and the QR log. A switch acts on the whole row. A dropdown keeps the saved value checked while the controller moves focus. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above their row if there is more room there and the list will not fit below.
+
+Settings history and QR log open child pages with Back in the upper right. Done closes Settings. Stop all and restoring a history entry retain their confirmation steps. The native ID7 fallback uses BMW checkboxes and dropdowns.

@@ -1,0 +1,95 @@
+'use strict';
+const net = require('net');
+const { receive } = require('./frames');
+const screens = require('./screens');
+
+class Route {
+    constructor(open, now) {
+        this.open = open;
+        this.now = now;
+        this.request = 0;
+        this.command = '0';
+    }
+    get ready() { return !!this.send; }
+    connect(send) {
+        this.send = send;
+        if (this.command !== '0') send(this.request);
+    }
+    disconnect() {
+        this.send = null;
+        this.select('0');
+    }
+    hide() {
+        if (this.screen) this.screen.close();
+        this.screen = null;
+        this.start = this.now();
+    }
+    select(command) {
+        if (command !== this.command) {
+            this.hide();
+            this.command = command;
+            if (command !== '0') this.request = (this.request % 0x7fffffff) + 1;
+            if (this.ready) this.send(command === '0' ? 0 : this.request);
+        }
+        this.until = this.now() + 700;
+        return !this.ready ? 'W' : this.screen && this.screen.visible ? 'V' : 'R';
+    }
+    frame(request, atlas) {
+        const now = this.now();
+        if (request !== this.request) return;
+        if (!this.ready || this.command === '0' || now >= this.until || now - this.start < 120) return;
+        if (!this.screen) this.screen = this.open(this.command);
+        this.screen.frame(atlas);
+        this.last = now;
+    }
+    expire() {
+        if (this.now() >= this.until) this.select('0');
+        if (this.screen && this.now() - this.last > 350) this.hide();
+    }
+}
+
+function control(socket, route) {
+    let pending = '';
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.on('data', (bytes) => {
+        pending += bytes.toString('utf8');
+        const commands = pending.split('\n');
+        pending = commands.pop();
+        if (pending.length > 2) return socket.destroy();
+        for (const word of commands) {
+            if (!/^(0|[CH][LR])$/.test(word)) return socket.destroy();
+            socket.write(route.select(word));
+        }
+    });
+}
+
+function serve() {
+    const route = new Route(screens.open, () => Math.floor(process.uptime() * 1000));
+    let owner, decoder, idle;
+    const app = net.createServer((socket) => {
+        if (owner) return socket.destroy();
+        owner = socket;
+        clearTimeout(idle);
+        socket.on('error', (e) => console.warn('Control', e.message));
+        socket.on('close', () => {
+            route.select('0');
+            owner = null;
+            idle = setTimeout(() => process.exit(0), 3000);
+        });
+        control(socket, route);
+    });
+    app.listen({ fd: 3 }); // turn-view-assist.socket, tm_oap_app only
+    const feed = net.createServer((socket) => {
+        if (decoder) return socket.destroy();
+        decoder = socket;
+        socket.on('error', (e) => console.warn('Decoder', e.message));
+        socket.on('close', () => { decoder = null; });
+        receive(socket, route);
+    });
+    process.umask(0o117);
+    feed.listen('/run/turn-view-assist/frames.sock');
+    setInterval(() => route.expire(), 50);
+    process.on('SIGTERM', () => { route.hide(); process.exit(0); });
+}
+if (require.main === module) serve();
+module.exports = { Route, control };

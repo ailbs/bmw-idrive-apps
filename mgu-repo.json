@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "apps": {
+    "path": "apps/*",
+    "manifest": "app.json",
+    "icon": "icon.png",
+    "build": {
+      "python": "kit/tools/build.py",
+      "args": [
+        "{id}"
+      ],
+      "sdk": "oap-sdk",
+      "output": "dist/{id}@{version}.tgz",
+      "shared": [
+        "kit/runtime",
+        "kit/platform",
+        "kit/localization",
+        "kit/tools/build.py",
+        "kit/tools/pack_data.py",
+        "kit/tools/localize.py",
+        "kit/tools/locale-revisions.json",
+        "kit/tools/oapgen",
+        "oap-sdk"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "id": "turn-view-assist-service",
+      "path": "tools/turn-view-assist-service",
+      "title": "Turn View Assist Video Service",
+      "description": "Routes live Surround View video to the selected display. Includes the camera decoder. Requires both renderers.",
+      "texts": {
+        "zh-CN": {
+          "title": "转向辅助视频服务",
+          "description": "为转向辅助解码实时视频，并将画面显示在所选屏幕上。"
+        }
+      },
+      "mguHmi": [
+        "ID7"
+      ]
+    }
+  ]
+}

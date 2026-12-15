@@ -1,0 +1,8 @@
+.DS_Store
+dist/
+oap-sdk/
+node_modules/
+__pycache__/
+*.pyc
+*.tgz
+*.mgu

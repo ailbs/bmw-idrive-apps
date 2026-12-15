@@ -1,0 +1,38 @@
+{
+  "id": "turn_view_assist",
+  "title": "Turn View Assist",
+  "description": "Use the turn signal to show the matching side camera on the instrument cluster or centre screen. Requires Surround View. Experimental. Check both sides while parked.",
+  "texts": {
+    "zh-CN": {
+      "title": "转向辅助",
+      "description": "打转向灯时，仪表盘或中控屏自动显示同侧摄像头画面。需要原厂环视。功能尚在测试中，请先驻车核对左右画面。"
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "ailbs",
+  "license": "MIT",
+  "loggingId": "OTVA",
+  "mguHmi": ["ID7"],
+  "autostart": true,
+  "requires": { "turn-view-assist-service": "0.1.0", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
+  "signals": {
+    "de.bmw.body.Light": { "StatusFunctionsIndicators": "s" },
+    "de.bmw.infrastructure.VehicleInformation": { "DataPowerTrain2": "s" },
+    "de.bmw.infotainment.video.cameraproxy.ICAM2Proxy": {
+      "_methods": ["clientAttach", "changeState", "clientDetach"],
+      "currentState": "rs"
+    }
+  },
+  "screens": [
+    { "name": "MAIN", "kind": "canvas", "title": "Turn View Assist", "settingsTab": 1, "buttons": [["BTN_SETTINGS", "Settings"], ["BTN_PAGE", "About"]] }
+  ],
+  "settings": [
+    { "key": "enabled", "type": "bool", "label": "Show side camera", "default": false },
+    { "key": "screen", "type": "choice", "label": "Camera display", "default": "cluster",
+      "options": [["cluster", "Instrument cluster"], ["centre", "Centre screen"]] },
+    { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 0,
+      "steps": [0, 1, 2, 3], "unit": "s", "labels": { "0": "Immediately" } },
+    { "key": "sides", "type": "choice", "label": "Trigger direction", "default": "both",
+      "options": [["both", "Both sides"], ["left", "Left only"], ["right", "Right only"]] }
+  ]
+}
