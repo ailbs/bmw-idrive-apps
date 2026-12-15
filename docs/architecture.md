@@ -23,6 +23,8 @@ The default package discovers language catalogs through [HMI descriptors](../kit
 
 ## Controls
 
-[Shared controls](../kit/runtime/sheet.js) draw switches and inline selections for Overview, Settings and the QR log. A switch acts on the whole row. A dropdown keeps the saved value checked while the controller moves focus. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above their row if there is more room there and the list will not fit below.
+[Shared controls](../kit/runtime/sheet.js) draw checkboxes and inline selections for Overview, Settings and the QR log. The entire row responds to a tap. The filled radio button tracks the saved value while the red highlight follows the controller. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above the row when there is more room above and the list will not fit below.
 
-Settings history and QR log open child pages with Back in the upper right. Done closes Settings. Stop all and restoring a history entry retain their confirmation steps. The native ID7 fallback uses BMW checkboxes and dropdowns.
+The app registers its vehicle pane with `ctx.onSettingsPreview(draw)`. The callback draws the current vehicle state and returns the left edge of the settings list. The kit handles scrolling, focus and touch targets. The renderer draws the highlight behind the text. Tilt up from the first row to reach the active tab and down to return to the list.
+
+Settings starts with the four camera controls. Stop all follows them, then Settings history and QR log. Back closes the current page. Stop all and restoring a history entry retain their confirmation steps. The native ID7 fallback uses BMW checkboxes and dropdowns.

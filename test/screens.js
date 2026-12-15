@@ -2,7 +2,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const root = require('path').resolve('dist/turn_view_assist/source/javascript');
-const { draw } = require(root + '/view');
+const { draw, vehiclePane } = require(root + '/view');
 const { Recorder, play } = require(root + '/kit/record');
 const { Canvas } = require(root + '/kit/canvas');
 const { Display, HMI7 } = require(root + '/kit/display');
@@ -110,13 +110,24 @@ module.exports = async function screenTest() {
         off.targets[0].run();
         assert.strictEqual(values.enabled, true);
         const home = page(0, { turn: null, status: 'Ready' });
-        preview('', home, 0);
-        preview('-left', page(0, { turn: 'left', status: 'Live video' }), 0);
         const tap = async (x, y) => {
             for (const phase of [1, 3]) display._touch(phase, x, y);
             await Promise.resolve(); // The kit resolves a sheet action before dismissing it.
         };
         await display.present('MAIN_GFX', home, () => Promise.resolve());
+        assert.strictEqual(display.focusKey, 'tgt:enabled');
+        preview('', display.outRec, 0);
+        await display.present('MAIN_GFX', page(0, { turn: 'left', status: 'Live video' }), () => Promise.resolve());
+        preview('-left', display.outRec, 0);
+        await display.present('MAIN_GFX', home, () => Promise.resolve());
+        knob(2);
+        assert.strictEqual(display.focusTab, 0);
+        knob(3, false, 7);
+        assert.strictEqual(display.focusKey, 'tgt:enabled');
+        knob(3, false, 1);
+        assert.strictEqual(display.focusTab, 0);
+        knob(3, false, 7);
+        assert.strictEqual(display.focusKey, 'tgt:enabled');
         try {
             await tap(810, 283);
             assert.strictEqual(display.sheet.title, 'Camera display');
@@ -127,13 +138,20 @@ module.exports = async function screenTest() {
             await tap(1520, 283);
             assert.strictEqual(display.sheet, null);
             await tap(1520, 283);
+            const settingsTab = display.tabs[settingsIndex];
+            await tap(settingsTab.x + 20, settingsTab.y + 20);
+            assert.strictEqual(display.sheet, null);
+            assert.strictEqual(display._tabList().sel, 0);
+            await tap(1520, 283);
             await tap(850, 150); // Dismiss over the camera switch without toggling it.
             assert.strictEqual(display.sheet, null);
             assert.strictEqual(values.enabled, true);
             assert.strictEqual(values.screen, 'cluster');
 
-            knob(4);
-            knob(5, true);
+            assert.strictEqual(display.focusKey, 'tgt:screen');
+            knob(2);
+            assert.strictEqual(display.focusKey, 'tgt:enabled');
+            knob(3, true);
             assert.strictEqual(display.focusKey, 'tgt:screen');
             assert.strictEqual(display.sheet.focus, 0);
             await tap(1400, 426);
@@ -141,16 +159,16 @@ module.exports = async function screenTest() {
             assert.strictEqual(display.sheet, null);
             await tap(1520, 283);
             assert.strictEqual(display.sheet.focus, 1);
-            knob(4);
+            knob(2);
             assert.strictEqual(display.sheet.focus, 0);
             assert.strictEqual(values.screen, 'centre');
-            knob(4, false, 10); // Tilt left to cancel.
+            knob(2, false, 10); // Tilt left to cancel.
             await Promise.resolve();
             assert.strictEqual(display.sheet, null);
             assert.strictEqual(values.screen, 'centre');
             await tap(1520, 283);
-            knob(3);
-            knob(3, true);
+            knob(1);
+            knob(1, true);
             await Promise.resolve();
             assert.strictEqual(display.sheet, null);
             assert.strictEqual(values.screen, 'cluster');
@@ -158,7 +176,8 @@ module.exports = async function screenTest() {
             display.closeSheet();
         }
         const menu = listSheet(settings, null, {
-            version: spec.version, first: rows.first,
+            preview: (cv, theme) => vehiclePane(cv, theme, { turn: null, status: 'Ready' }, settings),
+            first: rows.first,
             extra: () => rows.rows().concat({
                 label: 'QR log', value: "The app's log as codes to photograph",
                 open: () => qrLogSheet({ app: spec.id, version: spec.version, text: () => 'Preview' }),
@@ -173,33 +192,47 @@ module.exports = async function screenTest() {
         const settle = () => new Promise(resolve => setImmediate(resolve));
         try {
             assert(display.openSheet(menu));
+            assert.strictEqual(menu.rows()[0].label, 'Show side camera');
+            assert.strictEqual(menu.rows()[4].label, 'Stop all');
+            assert(display.sheetTargets.slice(1).every(q => q.x >= 720));
             snap('-settings');
-            await tap(130, 156);
+            knob(1, false, 1);
+            assert.strictEqual(display.focusTab, settingsIndex);
+            assert(display.sheetHead);
+            knob(1, false, 7);
+            assert.strictEqual(display.sheetHead, false);
+            assert.strictEqual(menu.focus, 0);
+            await tap(850, 476);
             assert.strictEqual(panic.on, false);
-            await tap(130, 156);
+            await tap(850, 476);
             assert.strictEqual(panic.on, true);
-            await tap(130, 156);
+            await tap(850, 476);
             assert.strictEqual(panic.on, false);
             assert.deepStrictEqual(menu.rows().map(row => row.kind),
-                [null, 'toggle', 'dropdown', 'dropdown', 'dropdown', 'more', 'more']);
-            await tap(90, 236);
+                ['toggle', 'dropdown', 'dropdown', 'dropdown', null, 'more', 'more']);
+            await tap(790, 156);
             assert.strictEqual(values.enabled, false);
-            await tap(1490, 236);
+            await tap(1490, 156);
             assert.strictEqual(values.enabled, true);
             for (const [key, y, index, value, name] of [
-                ['screen', 316, 1, 'centre', '-settings-display'],
+                ['screen', 236, 1, 'centre', '-settings-display'],
                 ['hideDelay', 396, 2, 2, '-delay'],
-                ['sides', 476, 1, 'left', '-sides'],
+                ['sides', 316, 1, 'left', '-sides'],
             ]) {
                 const original = values[key];
-                await tap(190, y);
+                await tap(790, y);
                 assert.strictEqual(display._tabList().sel, settingsIndex);
                 assert.strictEqual(menu.picker.focus, 0);
+                if (key === 'hideDelay') {
+                    menu.move(2);
+                    display._paintSheet();
+                    assert.strictEqual(values.hideDelay, original);
+                }
                 snap(name);
                 const choices = display.sheetTargets.slice(0, -1);
-                assert(choices.every(q => q.y >= 110 && q.y + q.h <= 512));
+                assert(choices.every(q => q.y >= 110 && q.y + q.h <= 512 && q.h >= 54));
                 assert(choices.every(q => y < q.y || y >= q.y + q.h));
-                await tap(150, 236); // Outside taps only cancel, even over a switch.
+                await tap(800, 156); // Outside taps only cancel, even over a switch.
                 assert.strictEqual(menu.picker, null);
                 assert.strictEqual(values.enabled, true);
                 assert.strictEqual(values[key], original);
@@ -215,36 +248,43 @@ module.exports = async function screenTest() {
             }
             assert.strictEqual(settings.display('screen'), 'Centre screen');
             await tap(1400, 396);
-            knob(2);
+            knob(0);
             assert.strictEqual(menu.picker.focus, 1);
-            knob(2, false, 10);
+            knob(0, false, 10);
             await settle();
             assert.strictEqual(values.hideDelay, 2);
             assert.strictEqual(menu.picker, null);
-            knob(2, true);
-            knob(3);
+            knob(0, true);
+            knob(1);
             assert.strictEqual(values.hideDelay, 2);
-            knob(3, true);
+            knob(1, true);
             await settle();
             assert.strictEqual(values.hideDelay, 3);
             assert.strictEqual(menu.picker, null);
 
             // Scroll the list and verify the dropdown stays within the screen.
+            menu.scroll(80);
+            display._paintSheet();
+            menu.release();
+            await tap(800, 316);
+            assert.strictEqual(menu.picker.focus, 3);
+            assert(display.sheetTargets.slice(0, -1).every(q => q.h >= 54 && q.y >= 110 && q.y + q.h <= 512));
+            await tap(100, 150);
             menu.scroll(160);
             display._paintSheet();
             menu.release();
-            await tap(125, 236);
+            await tap(800, 236);
             assert.strictEqual(menu.picker.focus, 3);
             assert(display.sheetTargets.every(q => q.y >= 0 && q.y + q.h <= 520));
             await tap(100, 150);
             assert.strictEqual(values.enabled, true);
-            await tap(140, 396);
+            await tap(800, 396);
             await settle();
             assert.strictEqual(menu.child.title, 'Settings history');
             await tap(1480, 76);
             await settle();
             assert.strictEqual(menu.child, null);
-            await tap(140, 476);
+            await tap(800, 476);
             await settle();
             assert.strictEqual(menu.child.title, 'QR log');
             await tap(1390, 145);
@@ -253,7 +293,7 @@ module.exports = async function screenTest() {
             assert.strictEqual(display.sheetTargets.length, 4);
             const initialQr = new Uint32Array(display.sheetRec.words());
             knob(2);
-            knob(2, false, 10);
+            knob(0, false, 10);
             await settle();
             assert.strictEqual(menu.child.title, 'QR log');
             assert.strictEqual(display.sheetTargets.length, 5);

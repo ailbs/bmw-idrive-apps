@@ -73,10 +73,24 @@ function halo(cv, x, y, w, h, r, c, a, spread) {
 /** A rounded box lit from below: colour c rising from alpha a0 at the top to a1 at the bottom. */
 function litUp(cv, x, y, w, h, r, c, a0, a1) { cv.card(x, y, w, h, r, [[0, withAlpha(c, a0)], [1, withAlpha(c, a1)]]); }
 /** The selected tab: lit from below, its line under the name glowing. */
-function tabLit(cv, S, x, y, w, h, lw, lh, ly) {
-    litUp(cv, x + 1, y + 6, w - 2, h - 8, 6, S, 0, 0.3);
-    halo(cv, x + w / 2 - lw / 2, ly, lw, lh, lh / 2, S, 0.5, 8);
-    cv.roundRect(x + w / 2 - lw / 2, ly, lw, lh, lh / 2, S);
+// The underline marks the open tab even when the controller is in the list.
+function tabLit(cv, S, x, y, w, h, lh, ly) {
+    const clear = withAlpha(S, 0);
+    cv.gradientRect(x, y, w, h - 2, [[0, clear], [1, withAlpha(S, 0.19)]]);
+    cv.rampRect(x, ly, w, lh, 0, [clear, S, S, clear]);
+}
+
+function rowDivider(cv, x, y, width) {
+    cv.rampRect(x, y, width, 1.5, 0, ['#282c30', '#494e54', '#26292e']);
+}
+
+// One highlight for the controller across page rows, lists and menus.
+function focusRow(cv, t, x, y, w, h, strength = 1) {
+    const red = t.sel, tint = a => withAlpha(red, Math.min(1, a * strength));
+    cv.rampRect(x, y, w, h, 0, [tint(0.58), tint(0.32), tint(0.17), tint(0.04)]);
+    cv.rampRect(x, y, w, 1.5, 0, [tint(0.95), tint(0.45), tint(0.1)]);
+    cv.rampRect(x, y + h - 3, w, 3, 0, [tint(1), tint(0.85), tint(0.18)]);
+    cv.fillRect(x, y, 5, h, tint(1));
 }
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
@@ -735,7 +749,7 @@ function frame(cv, t, tabs, sel, badges) {
     labels.forEach((label, i) => {
         const tw = widths[i], on = i === sel;
         cv.tabRects.push({ i, x, y: 0, w: tw, h: BAR_H });
-        if (on) tabLit(cv, S, x, 0, tw, BAR_H, 32, 3, BAR_H - 7);
+        if (on) tabLit(cv, S, x, 0, tw, BAR_H, 3, BAR_H - 4);
         cv.text(label, x + tw / 2, 25, 22, on ? t.text : t.dim, opt);
         if (i < tabs.length - 1) cv.fillRect(x + tw, 9, 1, BAR_H - 18, withAlpha('#ffffff', 0.12));
         x += tw;
@@ -786,7 +800,7 @@ function header(cv, t, x, y, w, h, title, tabs, sel, badges, flat, compact) {
         const on = i === sel, bw = tw[i];
         if (tx + bw > right) return;
         cv.tabRects.push({ i, x: tx, y, w: bw, h });
-        if (on) tabLit(cv, S, tx, y, bw, h, 36, 4, y + h - 10);
+        if (on) tabLit(cv, S, tx, y, bw, h, 4, y + h - 5);
         cv.text(n, tx + bw / 2, y + h / 2 + 8, 23, on ? t.text : t.dim, opt);
         if (i < names.length - 1) cv.fillRect(tx + bw, y + h * 0.28, 1, h * 0.44, withAlpha('#ffffff', 0.14));
         tx += bw;
@@ -800,9 +814,9 @@ function headerCompact(cv, t, x, y, w, h, title, tabs, sel, badges) {
     const bh = 30, bsize = 17;
     const bws = (badges || []).map((b) => Math.max(bh * 3.5, cv.textWidth(b.text, bsize, bopt) + bh));
     const badgesW = bws.reduce((a, b) => a + b + bh * 0.4, 0);
-    const tsize = 32, titleW = title ? cv.textWidth(title, tsize) : 0;
+    const tsize = 31, titleW = title ? cv.textWidth(title, tsize) : 0;
     const room = w - 20 - (badgesW ? badgesW + 12 : 0);
-    const tw = tabWidths(cv, names, 21, opt, 132, 44, room - 20, 20);
+    const tw = tabWidths(cv, names, 26, opt, 164, 54, room - 20, 20);
     const tabsW = tw.reduce((a, b) => a + b, 0);
     // the tabs start 20 px in: the name shows only where every tab still fits after it (else the last tab, Settings, drops)
     const showTitle = title && 20 + titleW + 32 + tabsW <= room;
@@ -822,8 +836,8 @@ function headerCompact(cv, t, x, y, w, h, title, tabs, sel, badges) {
         const on = i === sel, bw = tw[i];
         if (tx + bw > x + room) return;
         cv.tabRects.push({ i, x: tx, y, w: bw, h });
-        if (on) tabLit(cv, S, tx, y, bw, h, 32, 3, y + h - 9);
-        cv.text(n, tx + bw / 2, y + h / 2 + 7, 21, on ? t.text : t.dim, opt);
+        if (on) tabLit(cv, S, tx, y, bw, h, 4, y + h - 5);
+        cv.text(n, tx + bw / 2, y + h / 2 + 9, 26, on ? t.text : "#bbc2cc", opt);
         if (i < names.length - 1) cv.fillRect(tx + bw, y + h * 0.3, 1, h * 0.4, withAlpha('#ffffff', 0.14));
         tx += bw;
     });
@@ -1014,7 +1028,7 @@ function stripes(cv, t, x, y, w) {
 }
 
 module.exports = {
-    BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
+    BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, focusRow, rowDivider, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
     shiftLights, gear, chart, table, pill, tyres, gmeter, menuBar, stripes, button, segment, chip, nameCase, picked, halo, glyph, onColour, onConfirm, smooth, hold, niceStep,
     fmt, isNum, clamp, mix, zoneColor, withAlpha, ramp,
 };

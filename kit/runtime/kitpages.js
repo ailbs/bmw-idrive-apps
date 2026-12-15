@@ -179,9 +179,8 @@ function banner(cv, t, o) {
 }
 
 /**
- * The kit's own settings rows, for mgu.js and the emulator alike: Stop all (red, pressed twice) at the top, Settings
- * history at the bottom. o = { panic (panic.js Panic), saved: () => the Settings whose history is shown }.
- * Returns { first: () => [stop row], rows: () => [history row] } (ctx.kitFirstRows / ctx.kitRows).
+ * Shared settings actions. Keep the recovery slot above the app's settings.
+ * Stop all requires two presses. History follows it.
  */
 function kitRows(o) {
     let stopArmed = 0;
@@ -198,7 +197,7 @@ function kitRows(o) {
         },
     };
     const historyRow = { label: 'Settings history', value: () => o.saved().history().length + ' ' + translate('changes kept'), open: () => historySheet(o.saved()) };
-    return { first: () => [stopRow], rows: () => [historyRow] };
+    return { first: () => [], rows: () => [stopRow, historyRow] };
 }
 
 module.exports = { safeSheet, safeFrame, historySheet, banner, valueText, changeText, kitRows };

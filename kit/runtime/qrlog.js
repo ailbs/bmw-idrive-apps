@@ -1,4 +1,5 @@
 'use strict';
+const { focusRow } = require('./gauges');
 /**
  * qrlog.js - Settings > QR log: the app's recent log as QR codes on screen, for a phone photo. Someone without
  * SSH can send the photos with an issue; kit/tools/qrlog_decode.py turns them back into the log.
@@ -213,10 +214,10 @@ function qrLogSheet(opts) {
             BUTTONS.forEach((b, i) => {
                 const [x, y, w] = place[b.id];
                 if (b.id === 'size') {
-                    r.roundRect(x, y, w, 50, 12, t.panelTop);
-                    if (i === st.focus && !picker) r.strokeRoundRect(x, y, w, 50, 12, 2, t.sel);
+                    r.fillRect(x, y, w, 50, t.panelTop);
+                    if (i === st.focus && !picker) focusRow(r, t, x, y, w, 50);
                     r.text('Size', x + 24, y + 34, 24, t.text);
-                    r.text(SIZES[st.size].label, x + w - 64, y + 34, 24, t.accent2, { align: 'right' });
+                    r.text(SIZES[st.size].label, x + w - 64, y + 34, 24, t.text, { align: 'right' });
                     dropdownArrow(r, t, x + w - 12, y + 25, !!picker);
                 } else pill(r, t, x, y, w, 50, b.label(), i === st.focus);
                 targets.push({ x: x, y: y - 6, w: w, h: 62, act: () => { st.focus = i; return b.run(); } });

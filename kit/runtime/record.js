@@ -111,7 +111,7 @@ class Recorder {
     /**
      * Something on the page a tap (or the iDrive controller, turned onto it and pressed) runs: run().
      * key names it from frame to frame (the controller stays on it). Drawn by the caller; where the kit
-     * runs the screen (display.js) it rings the one the controller is on.
+     * runs the screen (display.js) it highlights the focused row.
      */
     target(x, y, w, h, run, key, r) { this.targets.push({ x, y, w, h, run, key: String(key), r }); return this; }
 
@@ -232,8 +232,19 @@ class Recorder {
      */
     xf(s, ox, oy) { this._grow(4); const f = this.f, i = this.n; this.u[i] = OP.XF; f[i + 1] = s || 0; f[i + 2] = ox || 0; f[i + 3] = oy || 0; this.n += 4; return this; }
     /** Append another recording (its fonts, ramps and layers come along). */
-    append(r) {
-        const w = r.words();
+    append(r) { return this.appendFrame(r, r.words()); }
+    /** Insert a background after CLEAR so focus never tints text or icons. */
+    appendFrame(r, words, background) {
+        let w = words;
+        if (background) {
+            if (w[0] === OP.CLEAR) {
+                this._grow(2);
+                this.u[this.n++] = OP.CLEAR;
+                this.u[this.n++] = w[1];
+                w = w.subarray(2);
+            }
+            background(this);
+        }
         this._grow(w.length); this.u.set(w, this.n); this.n += w.length;
         r.atlases.forEach((a) => this.atlases.add(a)); r.ramps.forEach((a) => this.ramps.add(a));
         if (r.images) r.images.forEach((id) => this.images.add(id));

@@ -20,7 +20,9 @@ Side cameras start off. While parked, switch on **Show side camera** and check e
 | Trigger direction | Both sides, left only or right only | Both sides |
 | Delay after signal ends | Immediately or after 1, 2 or 3 seconds | Immediately |
 
-Tap a switch row to toggle it. Display, delay and direction choices open in place. The blue check marks the saved value. Turn the iDrive controller to move the red outline, press to confirm or tilt left to cancel.
+Tap anywhere on **Show side camera** to toggle the checkbox. Display, direction and delay choices open in place. The red highlight follows the iDrive controller. The filled circle marks the saved value. Press to confirm, or tilt left or tap outside to cancel.
+
+From the first row, tilt up to reach the tabs. Turn to select Overview, Settings or About and press to open it.
 
 The interface follows the head unit language. It displays Simplified Chinese on a Simplified Chinese system and English for all other languages.
 

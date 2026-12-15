@@ -49,7 +49,7 @@ const PAGE = { w: 1600, h: 520 };
 const PAGER = ['BTN_PAGE', 'BTN_PREV'];
 // px between the header (and the screen's bottom) and a page with no bar under it
 const PAGE_GAP = 6;
-const PRESS_MS = 480, PRESS_FPS = 30;        // a press: lit and its ring this long, drawn this often (_press)
+const PRESS_MS = 160, PRESS_FPS = 30;
 
 /* HMI geometry on the 1920 x 720 centre display (measured on the unit's HMI) */
 const HMI7 = {
@@ -295,6 +295,8 @@ class Display {
     /** Open header tab i: the app's page, or the settings (Settings tab). */
     _openTab(i) {
         const tl = this._tabList();
+        this.sheetHead = false;
+        this._focus(i === tl.settings ? { k: 'tab:' + i, tab: i } : null);
         if (i === tl.settings) { if (!(this.sheet && this.sheet.settings)) this._click('BTN_SETTINGS'); return; }
         const page = tl.settings >= 0 && i > tl.settings ? i - 1 : i;
         const closed = !!this.sheet;
@@ -362,11 +364,11 @@ class Display {
         if (this.sheet.overlay) {
             // present() keeps saved up to date while the menu has input focus.
             const page = this.saved;
-            r.append(Object.assign({}, page, { words: () => page.words }));
+            r.appendFrame(page, page.words);
             r.extraUsed = page.reaches;
         }
         let targets = [];
-        try { targets = this.sheet.draw(r, this.theme()) || []; } catch (e) { this.log.error('sheet draw', e); }
+        try { targets = this.sheet.draw(r, this.theme(), this.sheetHead) || []; } catch (e) { this.log.error('sheet draw', e); }
         this.sheetTargets = targets;
         // the header keeps the app's tabs (Settings lit for the settings): a tab leaves the sheet for that page
         this.app = {
@@ -407,7 +409,11 @@ class Display {
                 if (tilt === 'S') { this.sheetHead = false; this._focus(null); this._paintSheet(); return; }
                 if (tilt === 'E' || tilt === 'W') d = tilt === 'E' ? 1 : -1;
                 if (d) { const i = Math.max(0, Math.min(tl.tabs.length - 1, (this.focusTab != null ? this.focusTab : here) + d)); this._focus({ k: 'tab:' + i, tab: i }); this._paintSheet(); }
-                if (press && this.focusTab != null) { this.sheetHead = false; this._openTab(this.focusTab); }
+                if (press && this.focusTab != null) {
+                    const tab = this.focusTab;
+                    this._openTab(tab);
+                    this._paintSheet();
+                }
                 return;
             }
             if (d) { this.sheet.move(d); this._paintSheet(); }
@@ -427,8 +433,12 @@ class Display {
         if (d && i >= 0 && ring[i].scroll && this._scrollBy(d * 70)) return;
         if (d && ring.length) {
             // the first turn lands on the page shown (or the first place there is)
-            const sel = this._tabList().sel;
-            i = i < 0 ? Math.max(0, ring.findIndex((p) => p.tab === sel)) : Math.max(0, Math.min(ring.length - 1, i + d));
+            const next = G.clamp(i + d, 0, ring.length - 1);
+            if (i < 0 || (ring[i].tgt && ring[next].tab != null)) {
+                i = Math.max(0, ring.findIndex(p => p.tab === here));
+            } else if (ring[i].tab != null) {
+                i = Math.min(next, tl.tabs.length - 1);
+            } else i = next;
             this._focus(ring[i]);
             this._repaint();
         }
@@ -462,6 +472,16 @@ class Display {
     _toward(dir, here) {
         const ring = this._ring().filter((p) => !p.scroll || this.focusKey === 'scroll');
         const cur = ring.find((p) => p.k === this.focusKey), cr = cur && this._rectOf(cur);
+        // The heading and the list are separate axes. Up returns to the active
+        // tab, even if another tab happens to be closer to the row on screen.
+        const rows = ring.filter(p => p.tgt);
+        if (cur && cur.tgt && dir === 'W') return ring.find(p => p.tab === here);
+        if (rows.length && (dir === 'N' || dir === 'S')) {
+            const index = rows.indexOf(cur);
+            if (dir === 'S' && index < 0) return rows[0];
+            if (dir === 'N' && index === 0) return ring.find(p => p.tab === here);
+            if (index >= 0) return rows[index + (dir === 'N' ? -1 : 1)];
+        }
         if (!cr) return dir === 'W' ? null : ring.find((p) => p.tab === here) || ring[0] || null;
         const cx = cr.x + cr.w / 2, cy = cr.y + cr.h / 2;
         let best = null, score = Infinity;
@@ -509,14 +529,24 @@ class Display {
             const pl = this.place, sx = x * pl.scale + pl.ox, sy = y * pl.scale + pl.oy;
             const bar = sy >= pl.h - this.barH() ? this.buttons().find((b) => sx >= b.x - this.barOff - pl.x && sx < b.x - this.barOff - pl.x + b.w) : null;
             // the header's tabs (Settings among them) work over a sheet too
-            const tab = !bar && (this.tabs || []).find(inside);
+            const picking = this.sheet && (this.sheet.overlay || this.sheet.picker);
+            const tab = !bar && !picking && (this.tabs || []).find(inside);
             const tgt = !bar && !tab && !this.sheet ? (this.pageTargets || []).find(inside) : null;
             const key = bar ? 'bar:' + bar.id : tab ? 'tab:' + tab.i : tgt ? 'tgt:' + tgt.key : this.sheet ? 'sheet:' + (this.sheetTargets || []).findIndex(inside) : null;
+            if (picking && (this.tabs || []).some(inside)) {
+                if (phase === 1) this.ownDown = 'dismiss';
+                if (phase === 3 && this.ownDown === 'dismiss') {
+                    this.ownDown = null;
+                    this._sheetResult(() => this.sheet.back());
+                }
+                return;
+            }
             if (phase === 3 && this.dragging && !this.sheet) { this.dragging = false; this.ownDown = null; return; }
             if (phase === 3 && !this.dragging && key && key === this.ownDown && (tab || tgt)) {
                 this.ownDown = null;
                 if (tab) this._openTab(tab.i);
                 else {
+                    this._focus({ k: key });
                     this._press(key);
                     try { Promise.resolve(tgt.run()).catch((e) => this.log.error('target', e)); } catch (e) { this.log.error('target', e); }
                 }
@@ -540,7 +570,10 @@ class Display {
                 if (bar && was === key) { this._click(bar.id); return; }
                 if (this.sheet) {
                     const i = (this.sheetTargets || []).findIndex(inside);
-                    if (i >= 0 && was === key) this._sheetResult(() => this.sheetTargets[i].act());
+                    if (i >= 0 && was === key) {
+                        this.sheetHead = false;
+                        this._sheetResult(() => this.sheetTargets[i].act());
+                    }
                     return;
                 }
                 if (was && was.indexOf('bar:') === 0) return;
@@ -749,7 +782,13 @@ class Display {
         if (!(r instanceof Recorder)) return softImage(name, r);
         if (r.chrome && r.chrome.tabs) this.tabInfo = r.chrome.tabs;
         else if (r.tabInfo) this.tabInfo = r.tabInfo;
-        if (!this.sheet) { this.pageTargets = r.targets || []; this.pageScroll = r.scroll && typeof r.scroll === 'object' ? r.scroll : !!r.scroll; }
+        if (!this.sheet) {
+            this.pageTargets = r.targets || [];
+            if (this.own() && this.pageTargets.length && !this.focusKey) {
+                this._focus({ k: 'tgt:' + this.pageTargets[0].key });
+            }
+            this.pageScroll = r.scroll && typeof r.scroll === 'object' ? r.scroll : !!r.scroll;
+        }
         // a sheet is over the page: the app's frames wait (the last one comes back when it closes)
         if (this.sheet && this.active() && this.place.full) {
             if (r.chrome) this.saved = Object.assign({}, this.saved || {}, {
@@ -814,18 +853,16 @@ class Display {
         const a = this.app;
         const o = this.outRec && this.outRec.w === a.w && this.outRec.h === a.h ? this.outRec : (this.outRec = new Recorder(a.w, a.h, { textScale: a.textScale }));
         o.reset();
-        o._grow(a.words.length); o.u.set(a.words, 0); o.n = a.words.length;
-        a.atlases.forEach((x) => o.atlases.add(x)); a.ramps.forEach((x) => o.ramps.add(x));
-        if (a.images) a.images.forEach((x) => o.images.add(x));
-        if (a.layersUsed.size) { o.layersUsed = o.layersUsed || new Set(); a.layersUsed.forEach((x) => o.layersUsed.add(x)); }
+        const row = !this.sheet && this.pageTargets.find(q => 'tgt:' + q.key === this.focusKey);
+        const pressed = this.focusKey === this.pressed && Date.now() - this.pressedT < PRESS_MS;
+        o.appendFrame(a, a.words, row && (cv => G.focusRow(cv, this.theme(), row.x, row.y, row.w, row.h, pressed ? 1.25 : 1)));
         o.chrome = { tabs: a.tabs };
         this._reach(a.reaches);             // (before _drawChrome: its focus marks follow the page)
         this._drawChrome(o);
         return o;
     }
 
-    /** A bar button or page target pressed (key): lit, then a ring spreading from it and fading over PRESS_MS, drawn
-     * again at PRESS_FPS meanwhile (_compose). */
+    /** Give immediate feedback between app frames. */
     _press(key) {
         this.pressed = key; this.pressedT = Date.now();
         clearInterval(this.pressTimer);
@@ -910,32 +947,13 @@ class Display {
         if (sx > end) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
         // the tab the controller is on (the kit holds it: Display._ccu)
         const ft = this.focusTab != null && (!this.sheet || this.sheetHead) && (c.tabRects || []).find((q) => q.i === this.focusTab);
-        if (ft) {
-            c.strokeRoundRect(ft.x + 1, ft.y + 7, ft.w - 2, ft.h - 14, 12, 5, G.withAlpha(t.sel || t.accent, 0.28));
-            c.strokeRoundRect(ft.x + 4, ft.y + 10, ft.w - 8, ft.h - 20, 10, 2.5, t.sel || t.accent);
-        }
-        // the page button (or row) the controller is on, and one just pressed
-        const k = pl.scale, onPage = (key) => !this.sheet && key && (this.pageTargets || []).find((q) => 'tgt:' + q.key === key);
-        const age = Date.now() - this.pressedT, pt = onPage(this.focusKey), pp = age < PRESS_MS && onPage(this.pressed);
-        if (pp) {
-            // lit at once and fading; a ring in the selection colour spreading from it and fading (as the Store's)
-            const px = pp.x * k + pl.ox, py = pp.y * k + pl.oy, pw = pp.w * k, ph = pp.h * k, pr = (pp.r != null ? pp.r : pp.h / 2) * k;
-            const f = age / PRESS_MS, d = (2 + 14 * f) * k;
-            c.roundRect(px, py, pw, ph, pr, G.withAlpha(t.sel || t.accent, 0.35 * (1 - f)));
-            c.strokeRoundRect(px - d, py - d, pw + 2 * d, ph + 2 * d, pr + d, (3 * (1 - f) + 1) * k, G.withAlpha(t.sel || t.accent, 0.7 * (1 - f)));
-        }
+        if (ft) G.focusRow(c, t, ft.x, ft.y, ft.w, ft.h);
+        const k = pl.scale;
         // the controller on a page that scrolls: a frame round the page; on a list (cv.scroll = { y, bar }) its
         // scroll bar in the colour of the selection (bar: where the page drew it, so it moves with the list)
         const sb = this.focusKey === 'scroll' && !this.sheet && this.pageScroll;
         if (sb === true) c.strokeRoundRect(hx + 6, FULL.headH + 6, W - hx - 12, H - this.barH() - FULL.headH - 12, 14, 3, G.withAlpha(t.sel || t.accent, 0.8));
         else if (sb && sb.bar) c.roundRect((sb.bar.x - 2) * k + pl.ox, sb.bar.y * k + pl.oy, (sb.bar.w + 4) * k, sb.bar.h * k, (sb.bar.w / 2 + 2) * k, t.sel || t.accent);
-        // the controller's mark: a white ring in a halo of the theme's colour (clear on a filled button too), the button lifted a little
-        if (pt) {
-            const S = t.sel || t.accent, fx = pt.x * k + pl.ox, fy = pt.y * k + pl.oy, fw = pt.w * k, fh = pt.h * k, fr = (pt.r != null ? pt.r : pt.h / 2) * k;
-            c.roundRect(fx, fy, fw, fh, fr, G.withAlpha('#ffffff', 0.08));
-            c.strokeRoundRect(fx - 8, fy - 8, fw + 16, fh + 16, fr + 8, 6, G.withAlpha(S, 0.55));
-            c.strokeRoundRect(fx - 4, fy - 4, fw + 8, fh + 8, fr + 4, 2.5, '#ffffff');
-        }
         // the strip's bottom edge continues under the see-through part
         c.fillRect(sx, 0, W - sx, FULL.headH, HMI.headBg);
         c.fillRect(sx, FULL.headH - 2, W - sx, 2, G.withAlpha('#ffffff', 0.22));

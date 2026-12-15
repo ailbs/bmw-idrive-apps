@@ -16,7 +16,7 @@
  *                           app's own rows at the very bottom ({ label, value, open() -> a sheet shown in its place,
  *                           its Back / 'close' back to the settings })
  *   cardSheet(spec)         a card: title, rows of label and value, action buttons
- *   list(), pill()          the settings' scrolling rows and round buttons, for an app's own sheets
+ *   list(), pill()          scrolling rows and action buttons for an app's own sheets
  */
 const { withAlpha } = require('./canvas');
 const G = require('./gauges');
@@ -27,24 +27,26 @@ const ROW_H = 72, GAP = 8;
 
 /* ---------------- drawing helpers ---------------- */
 function pill(r, t, x, y, w, h, label, on, opts) {
-    const o = opts || {}, S = t.sel || t.accent;
-    const c = o.color || S;
-    r.roundRect(x, y, w, h, h / 2, on ? withAlpha(c, 0.9) : withAlpha('#ffffff', 0.08));
-    if (!on) r.strokeRoundRect(x, y, w, h, h / 2, 1.5, withAlpha(o.color || '#ffffff', o.color ? 0.7 : 0.22));
-    r.text(label, x + w / 2, y + h / 2 + 9, 24, on ? '#ffffff' : o.color || t.text, { align: 'center', font: 'bold', spacing: 1 });
+    const c = opts && opts.color;
+    if (on) G.focusRow(r, t, x, y, w, h);
+    else r.gradientRect(x, y, w, h, [[0, '#23262a'], [1, '#101215']]);
+    r.text(label, x + w / 2, y + h / 2 + 9, 25, on ? t.text : c || t.text, { align: 'center' });
 }
 function returnButton(r, t, label, focused, act) {
     const w = 150, x = W - 40 - w, y = TOP + 8;
-    pill(r, t, x, y, w, 46, label, focused);
+    if (focused) G.focusRow(r, t, x, y, w, 46);
+    r.stroke([[x + 32, y + 11], [x + 20, y + 23], [x + 32, y + 35]], 3, t.text);
+    r.text(label, x + 51, y + 32, 25, t.text);
     return { x: x - 10, y: y - 6, w: w + 20, h: 58, act };
 }
 function toggle(r, t, edge, cy, on) {
-    r.roundRect(edge - 86, cy - 22, 86, 44, 22, on ? t.sel : t.tick);
-    r.circle(edge - (on ? 22 : 64), cy, 17, '#ffffff');
+    const x = edge - 20;
+    r.strokeRoundRect(x - 17, cy - 17, 34, 34, 2, 2.5, on ? t.text : '#aeb5be');
+    if (on) r.stroke([[x - 10, cy], [x - 3, cy + 8], [x + 12, cy - 10]], 4.5, t.text);
 }
 function dropdownArrow(r, t, edge, cy, expanded) {
-    const x = edge - 17, d = expanded ? -5 : 5;
-    r.stroke([[x - 11, cy - d], [x, cy + d], [x + 11, cy - d]], 3, t.accent2);
+    const x = edge - 20, d = expanded ? -6 : 6;
+    r.fill([[x - 12, cy - d], [x, cy + d], [x + 12, cy - d]], t.text);
 }
 function chevron(r, t, x, y, c) {
     r.line(x, y - 9, x + 9, y, 3, c);
@@ -61,9 +63,9 @@ function fit(r, s, size, w, font) {
  * A scrolling list of rows: rows = [{ label, value, kind: 'toggle'|'more'|'dropdown', on }].
  * Draws them from y0, keeps row `focus` in view (smooth), returns the rows' rects.
  */
-function list(r, t, key, rows, focus, y0, controller, picker) {
+function list(r, t, key, rows, focus, y0, controller, picker, left = 40) {
     // (r.extra: the page reaches lower on screen, display.js)
-    const S = t.sel || t.accent, bottom = BOTTOM + (r.extra || 0), H = bottom - y0;
+    const bottom = BOTTOM + (r.extra || 0), H = bottom - y0;
     const total = rows.length * (ROW_H + GAP) - GAP;
     const fy = focus * (ROW_H + GAP);
     // st.y: where the list should be; st.show: where it is drawn (glides there, follows a finger at once).
@@ -74,6 +76,9 @@ function list(r, t, key, rows, focus, y0, controller, picker) {
         if (fy < st.y) st.y = fy;
         if (fy + ROW_H > st.y + H) st.y = fy + ROW_H - H;
     }
+    // A partial scroll can centre a long menu. Move its row just enough to
+    // give each option a usable touch target on the roomier side.
+    if (picker) st.y += picker.scrollOffset(y0 + fy - st.y + ROW_H / 2, r.extra);
     st.y = Math.max(0, Math.min(st.y, Math.max(0, total - H)));
     st.show = picker || st.drag || Math.abs(st.y - st.show) < 0.5 ? st.y : st.show + (st.y - st.show) * 0.35;
     const sy = st.show;
@@ -83,16 +88,16 @@ function list(r, t, key, rows, focus, y0, controller, picker) {
     rows.forEach((row, i) => {
         const y = y0 + i * (ROW_H + GAP) - sy;
         if (y + ROW_H < y0 || y > bottom) return;
-        const x = 40, w = W - 80, on = i === focus && controller;
-        r.roundRect(x, y, w, ROW_H, 14, on ? withAlpha(S, 0.22) : withAlpha('#ffffff', 0.05));
-        if (on) r.strokeRoundRect(x, y, w, ROW_H, 14, 2, S);
+        const x = left, w = W - 40 - left, on = i === focus && controller;
+        G.rowDivider(r, x, y + ROW_H + 3, w);
+        if (on) G.focusRow(r, t, x, y, w, ROW_H);
         const cy = y + ROW_H / 2;
         let right = x + w - 28;
         // Suppress the entire trailing control if the menu would leave a fragment of it visible.
         const covered = menu && i !== focus && y < menu.y + menu.h && y + ROW_H > menu.y;
         if (!covered && row.kind === 'toggle') {
             toggle(r, t, right, cy, row.on);
-            right -= 110;
+            right -= 54;
         } else if (!covered && row.kind === 'dropdown') {
             dropdownArrow(r, t, right, cy, !!picker && i === focus);
             right -= 52;
@@ -102,16 +107,17 @@ function list(r, t, key, rows, focus, y0, controller, picker) {
         }
         const vw = row.value != null ? Math.min(560, r.textWidth(String(row.value), 26)) : 0;
         // (row.color: a row of the kit's own that must stand out, e.g. Stop all in red)
-        if (row.color) r.roundRect(x, y, 8, ROW_H, 4, row.color);
-        if (!covered && row.value != null) r.text(fit(r, row.value, 26, 560), right, cy + 9, 26, row.color || (row.kind === 'dropdown' ? t.accent2 : t.dim), { align: 'right' });
-        r.text(fit(r, row.label, 28, right - vw - 40 - (x + 28)), x + 28, cy + 10, 28, row.color || t.text, row.color ? { font: 'bold' } : undefined);
+        if (row.color && !on) r.fillRect(x, y + 14, 4, ROW_H - 28, row.color);
+        if (!covered && row.value != null) r.text(fit(r, row.value, 26, 560), right, cy + 9, 26, on ? t.text : row.color || (row.kind === 'dropdown' ? '#d0d5dd' : t.dim), { align: 'right' });
+        r.text(fit(r, row.label, 28, right - vw - 40 - (x + 28)), x + 28, cy + 10, 28, on ? t.text : row.color || t.text, row.color ? { font: 'bold' } : undefined);
         rects.push({ i, x, cy, y: Math.max(y, y0), w, h: Math.min(y + ROW_H, bottom) - Math.max(y, y0) });
     });
     r.noclip();
     if (total > H) {
         // scroll position
         const bh = Math.max(40, H * H / total), by = y0 + (H - bh) * (sy / (total - H));
-        r.roundRect(W - 22, by, 6, bh, 3, withAlpha('#ffffff', 0.3));
+        r.fillRect(W - 25, y0, 3, H, t.track);
+        r.fillRect(W - 26, by, 5, bh, '#b2b6bc');
     }
     return rects;
 }
@@ -142,6 +148,11 @@ function dropdown(options, current, commit, dismiss) {
             if (value !== current()) commit(value);
             return dismiss();
         },
+        scrollOffset(cy, extra) {
+            const { row, y } = this.placement(cy, extra);
+            const shift = Math.max(0, 54 - row) * options.length;
+            return y < cy ? -shift : shift;
+        },
         placement(cy, extra = 0, gap = 40) {
             const above = cy - gap - (TOP + 64), below = BOTTOM + extra - cy - gap;
             const down = below >= ROW_H * options.length || below >= above;
@@ -152,23 +163,19 @@ function dropdown(options, current, commit, dismiss) {
         drawOptions(r, t, edge, cy, extra = 0, gap = 40) {
             const w = 328, x = edge - w;
             const { y, h, row } = this.placement(cy, extra, gap);
-            r.roundRect(x, y, w, h, 8, t.panelTop);
+            r.fillRect(x - 2, y - 2, w + 4, h + 4, '#64686d');
+            r.gradientRect(x, y, w, h, [[0, '#25292e'], [1, '#101215']]);
             const saved = current();
             const targets = options.map(([value, label], i) => {
                 const top = y + row * i, mid = top + row / 2;
                 if (i) r.fillRect(x + 12, top, w - 24, 1, t.panelEdge);
-                if (i === this.focus) {
-                    r.roundRect(x + 3, top + 3, w - 6, row - 6, 6, withAlpha(t.sel, 0.22));
-                    r.strokeRoundRect(x + 3, top + 3, w - 6, row - 6, 6, 2, t.sel);
-                }
+                if (i === this.focus) G.focusRow(r, t, x, top, w, row);
                 r.text(label, x + 22, mid + 10, 27, t.text);
-                if (value === saved) {
-                    const cx = edge - 34;
-                    r.stroke([[cx - 10, mid], [cx - 3, mid + 7], [cx + 11, mid - 8]], 4, t.accent2);
-                }
+                const cx = edge - 34;
+                r.arc(cx, mid, 11, 13, 0, 360, t.text);
+                if (value === saved) r.circle(cx, mid, 6, t.text);
                 return { x, y: top, w, h: row, act: () => { this.focus = i; return this.press(); } };
             });
-            r.strokeRoundRect(x, y, w, h, 8, 2, t.panelEdge);
             // Hit testing stops at the first match. Outside taps never reach the underlying controls.
             targets.push({ x: 0, y: 0, w: r.w, h: r.h + extra, act: dismiss });
             return targets;
@@ -182,11 +189,11 @@ function settingPicker(settings, item, dismiss) {
 }
 
 /**
- * opts: { version (the app's, shown at the settings' top), extra (() => the app's own rows at the bottom),
- *         first (() => the kit's own rows at the very top, e.g. Stop all) }
+ * opts: { preview (draw left pane, return list start), extra (() => the app's own rows at the bottom),
+ *         first (() => recovery actions above the app controls) }
  */
 function listSheet(settings, title, opts) {
-    const version = opts && opts.version;
+    const preview = opts && opts.preview;
     // the app's own rows after its settings (top level only): [{ label, value (text or () => text), open(), color }]
     const extra = () => { try { return (opts && opts.extra && opts.extra()) || []; } catch (e) { return []; } };
     const first = () => { try { return (opts && opts.first && opts.first()) || []; } catch (e) { return []; } };
@@ -208,7 +215,6 @@ function listSheet(settings, title, opts) {
         title: title || 'Settings',
         focus: 0, picker: null,
         group: null, gfocus: 0,              // group: the group whose settings are listed (focus kept in gfocus)
-        controller: false,                  // the controller was used: show where it is
         child: null,                         // an extra row's own sheet, shown in the settings' place
         rows() {
             return entries(this.group).map((s) => (s.extra ? { label: s.extra.label, value: valueOf(s.extra), kind: s.extra.color ? null : 'more', color: s.extra.color }
@@ -216,7 +222,7 @@ function listSheet(settings, title, opts) {
                 : s.type === 'bool' ? { label: s.label, kind: 'toggle', on: !!settings.get(s.key) }
                     : { label: s.label, value: settings.display(s.key), kind: hasChoices(s) ? 'dropdown' : null }));
         },
-        draw(r, t) {
+        draw(r, t, headerFocused) {
             // (its taps through fromChild too, so its Back / 'close' comes back here)
             // (a child that fails to draw is dropped, and the error goes to display.js's log: the settings come
             // back on the next frame rather than a blank sheet)
@@ -227,18 +233,16 @@ function listSheet(settings, title, opts) {
             const rows = this.rows();
             // a switch that hid settings below the focus ("when"): the focus stays on the list
             this.focus = Math.min(this.focus, rows.length - 1);
-            if (this.group) r.text(this.group, 44, TOP + 40, 32, t.text, { font: 'bold' });
-            else if (version) r.text(translate('Version') + ' ' + version, 44, TOP + 38, 24, t.dim);
-            const targets = [returnButton(r, t, this.group ? 'Back' : 'Done',
-                this.controller && this.focus === -1, () => this.back())];
+            const left = preview ? preview(r, t) : 40;
+            if (this.group) r.text(this.group, left + 28, TOP + 40, 32, t.text);
+            const targets = [returnButton(r, t, 'Back', !headerFocused && this.focus === -1, () => this.back())];
             const rects = list(r, t, this.key(), rows, this.focus, TOP + 74,
-                this.controller && !this.picker, this.picker);
+                !headerFocused && !this.picker, this.picker, left);
             if (this.picker) {
                 const anchor = rects.find(q => q.i === this.focus);
                 return this.picker.drawOptions(r, t, anchor.x + anchor.w - 28, anchor.cy, r.extra);
             }
             rects.forEach(q => targets.push(Object.assign(q, { act: () => {
-                this.controller = false;
                 this.focus = q.i;
                 return this.choose();
             } })));
@@ -247,7 +251,7 @@ function listSheet(settings, title, opts) {
         key() { return this.group ? 'g_' + this.group : 'settings'; },
         top() {
             if (this.child) return this.child.top ? this.child.top() : false;
-            return !this.picker && this.focus === -1;
+            return !this.picker && this.focus <= 0;
         },
         /** touch: the list moved by dy (px, + = further down the list) while the finger is on it */
         scroll(dy) {
@@ -261,13 +265,11 @@ function listSheet(settings, title, opts) {
         fromChild(res) { return Promise.resolve(res).then((v) => { if (v === 'close') this.child = null; return null; }); },
         move(d) {
             if (this.child) { this.child.move(d); return; }
-            this.controller = true;
             if (this.picker) return this.picker.move(d);
             this.focus = G.clamp(this.focus + d, -1, this.rows().length - 1);
         },
         press() {
             if (this.child) return this.fromChild(this.child.press());
-            this.controller = true;
             if (this.picker) return this.picker.press();
             if (this.focus === -1) return this.back();
             return this.choose();
