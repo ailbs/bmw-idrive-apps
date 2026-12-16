@@ -216,6 +216,22 @@ function listSheet(settings, title, opts) {
         focus: 0, picker: null,
         group: null, gfocus: 0,              // group: the group whose settings are listed (focus kept in gfocus)
         child: null,                         // an extra row's own sheet, shown in the settings' place
+        // Retain the root list only. Its scroll offset already lives in list.scroll.
+        suspend() {
+            this.release();
+            this.child = this.picker = null;
+            if (this.group) { this.group = null; this.focus = this.gfocus; }
+            const row = this.rows()[this.focus];
+            this.savedRow = row.key || row.label;
+        },
+        resume() {
+            const index = this.rows().findIndex(row => (row.key || row.label) === this.savedRow);
+            // A conditional row may disappear while the app is hidden.
+            this.focus = index < 0 ? 0 : index;
+        },
+        dismiss() {
+            extra().forEach(row => { if (row.cancel) row.cancel(); });
+        },
         hasBack() { return !this.settings || !!this.group; },
         rows() {
             return entries(this.group).map((s) => (s.extra ? { label: s.extra.label, value: valueOf(s.extra), kind: s.extra.color ? null : 'more', color: s.extra.color }

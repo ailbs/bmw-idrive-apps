@@ -170,24 +170,31 @@ function historySheet(settings) {
 }
 
 /* ---------------- Stop all banner ---------------- */
+function pausedBy(id) {
+    const spec = require('./app-spec.json');
+    const name = id === spec.id ? spec.title : 'Another app';
+    return translate('Paused by {app}').replace('{app}', translate(name));
+}
+
 function banner(cv, t, o) {
     const x = 24, y = 50, w = W - 48, h = 56;
     cv.roundRect(x, y, w, h, 12, withAlpha(RED, 0.94));
-    cv.text('STOPPED BY STOP ALL' + (o && o.by ? '  (from ' + o.by + ')' : ''), x + 24, y + 36, 24, '#ffffff', { font: 'bold', spacing: 2 });
+    cv.text(pausedBy(o.by), x + 24, y + 36, 24, '#ffffff', { font: 'bold', spacing: 2 });
     cv.text('Nothing is sent to the car.  Tap here to resume', x + w - 24, y + 36, 22, '#ffffff', { align: 'right' });
     if (o && o.resume && cv.target) cv.target(x, y, w, h, () => o.resume(), 'kit-panic-resume', 12);
 }
 
 /**
  * Shared settings actions. Keep the recovery slot above the app's settings.
- * Stop all requires two presses. History follows it.
+ * Keep the two-press Stop all action last, after history and diagnostics.
  */
 function kitRows(o) {
     let stopArmed = 0;
     const panic = o.panic;
     const stopRow = {
         label: 'Stop all', color: RED,
-        value: () => (panic.on ? 'On (from ' + panic.by + '): press to resume' : Date.now() - stopArmed < 5000 ? 'Press again to stop every app' : 'Stops every app\'s work on the car'),
+        cancel() { stopArmed = 0; },
+        value: () => (panic.on ? pausedBy(panic.by) + ' · ' + translate('Press to resume') : Date.now() - stopArmed < 5000 ? 'Press again to stop every app' : 'Stops every app\'s work on the car'),
         open: () => {
             if (panic.on) { panic.set(false); return null; }
             if (Date.now() - stopArmed > 5000) { stopArmed = Date.now(); return null; }
@@ -197,7 +204,7 @@ function kitRows(o) {
         },
     };
     const historyRow = { label: 'Settings history', value: () => o.saved().history().length + ' ' + translate('changes kept'), open: () => historySheet(o.saved()) };
-    return { first: () => [], rows: () => [stopRow, historyRow] };
+    return { first: () => [], rows: (qrRow) => [historyRow, qrRow, stopRow] };
 }
 
 module.exports = { safeSheet, safeFrame, historySheet, banner, valueText, changeText, kitRows };

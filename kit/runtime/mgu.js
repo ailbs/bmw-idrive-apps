@@ -684,7 +684,7 @@ function wireSettings(ctx) {
             const qrRow = { label: 'QR log', value: 'The app\'s log as codes to photograph', open: () => qrLogSheet({ file: LOG_FILE, app: SPEC.id, version: SPEC.version }) };
             // Safety recovery stays first. Shared tools follow the app settings.
             const sh = listSheet(settings, null, { preview: ctx.settingsPreview, first: ctx.kitFirstRows,
-                extra: () => settingsRows.concat(ctx.kitRows ? ctx.kitRows() : [], [qrRow]) });
+                extra: () => settingsRows.concat(ctx.kitRows ? ctx.kitRows(qrRow) : [qrRow]) });
             sh.settings = true;
             sh.onClose = () => refresh();
             if (d.openSheet(sh)) return null;
@@ -916,8 +916,7 @@ async function runInner(impl) {
         },
     };
 
-    // the kit's own settings rows: Stop all at the top, Settings history at the bottom (kitpages.js; the emulator's
-    // hu-stub.js makes the same rows)
+    // Shared settings actions are ordered in kitpages.js.
     // (in safe mode the history is the saved settings', not the defaults in memory)
     let disk = null;
     const saved = () => (boot.safe ? disk || (disk = new Settings(SPEC.settings)) : settings);

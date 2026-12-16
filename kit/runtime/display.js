@@ -113,7 +113,8 @@ class Display {
         this.bgShown = null;
         this.place = null;
         this.frames = 0; this.jsMs = 0; this.statT = Date.now();
-        this.sheet = null;                           // sheet.js page drawn over the app's (openSheet)
+        this.sheet = null;
+        this.suspendedSheet = null; // Only navigation sheets opt into resuming after HOME.
         this.ccuLast = null;                         // last controller state (knob counter, press, push), the renderer's
         this.ccuCarLast = null;                      // the same from the car's own messages (FrontCCU)
         this.ownHidden = new Set();                  // more bar buttons left out where the kit runs the screen (hideButton)
@@ -125,7 +126,15 @@ class Display {
             if (name === 'SETTINGS') { this._syncVisible(); if (!v) this._lost(); return; }
             if (name !== this.screen.name) return;
             if (v) this.barOff = 0;                   // the HMI builds the screen afresh
-            if (!v) this.closeSheet();
+            else {
+                // Ordinary pages stay in the app. Save only a resumable navigation layer.
+                if (this.sheet && this.sheet.suspend) {
+                    this.sheet.suspend();
+                    this.suspendedSheet = this.sheet;
+                }
+                if (this.sheet || this.focusTab != null || this.focused) this._focus(null);
+                this.closeSheet();
+            }
             this._syncVisible();
         });
         if (this.ui.onFocus) this.ui.onFocus((name) => { if (name === this.screen.name) { this._syncVisible(); this._lost(); } });
@@ -330,6 +339,7 @@ class Display {
         if (!this.canSheet()) return false;
         if (!this.sheet) this.saved = this.app;          // the app's last frame, back when the sheet closes
         this.sheetHead = false;
+        this.suspendedSheet = null;
         this.sheet = sheet; this.sheetDown = -1;
         if (!this.sheetTimer) this.sheetTimer = setInterval(() => this._paintSheet(), 33);   // scrolling glides
         this._paintSheet();
@@ -338,6 +348,7 @@ class Display {
     closeSheet() {
         if (!this.sheet) return;
         const sh = this.sheet;
+        if (sh.dismiss) sh.dismiss();
         this.sheet = null; this.sheetTargets = null; this.sheetHead = false;
         if (this.sheetTimer) { clearInterval(this.sheetTimer); this.sheetTimer = null; }
         if (this.saved) { this.app = this.saved; this.saved = null; }
@@ -727,6 +738,12 @@ class Display {
     _syncVisible() {
         if (!this.gpu) return;
         const on = this._shown();
+        // Visibility, focus and renderer readiness can arrive in any order.
+        if (on && this.suspendedSheet && this.canSheet()) {
+            const sheet = this.suspendedSheet;
+            sheet.resume();
+            this.openSheet(sheet);
+        }
         if (!on && this.showTimer) { clearTimeout(this.showTimer); this.showTimer = null; }
         if (on && !this.gpu.visible) {
             // the HMI zooms / slides its page in when the screen opens: the picture shows once the page

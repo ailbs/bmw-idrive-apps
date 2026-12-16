@@ -9,7 +9,7 @@ const { Display, HMI7 } = require(root + '/kit/display');
 const { header } = require(root + '/kit/gauges');
 const { listSheet } = require(root + '/kit/sheet');
 const { qrLogSheet } = require(root + '/kit/qrlog');
-const { kitRows } = require(root + '/kit/kitpages');
+const { kitRows, banner } = require(root + '/kit/kitpages');
 const spec = require(root + '/kit/app-spec.json');
 const i18n = require(root + '/kit/i18n');
 const t = require(root + '/kit/themes').theme();
@@ -43,7 +43,7 @@ module.exports = async function screenTest() {
             return s.type === 'choice' ? s.options.find(o => o[0] === v)[1] : s.labels[v] || v + ' ' + s.unit;
         },
     };
-    const panic = { on: false, set(on) { this.on = on; } };
+    const panic = { on: false, by: spec.id, set(on) { this.on = on; } };
     const rows = kitRows({ panic, saved: () => ({history: () => []}) });
     for (const [code, title, tag] of [['CHINESISCH_SIMPLE', '转向辅助', 'zh-CN'], ['ENGLISCH', 'Turn View Assist', 'en']]) {
         i18n.setHmiLanguage(code);
@@ -71,17 +71,18 @@ module.exports = async function screenTest() {
             }
         }
         const off = page(0, { turn: null, status: 'Off' });
+        let visible = true, onVisible;
         const display = new Display({
-            onVisible() {},
+            onVisible(fn) { onVisible = fn; },
             rhmi: { getByName: id => ({ emit() {
                 assert.strictEqual(id, 'BTN_SETTINGS');
                 display.sheet = { settings: true };
             } }) },
-            isVisible(name) { return name === 'MAIN'; },
+            isVisible(name) { return visible && name === 'MAIN'; },
         }, { info() {} }, spec, { get: key => key === 'renderer' ? 'software' : undefined, onChange() {} }, () => t);
         display.tabInfo = off.chrome.tabs;
         assert.deepStrictEqual(display._tabList().tabs, ['Overview', 'About']);
-        display.gpu = { ready: true, native: true, touch: true, screen: HMI7.screen, claim() {}, frame() {} };
+        display.gpu = { ready: true, native: true, touch: true, screen: HMI7.screen, claim() {}, frame() {}, show() {} };
         display.place = { full: true, scale: 1, ox: 0, oy: 0, x: 0, w: 1600, h: 520 };
         display.onTab = index => { display.tabInfo = page(index, {}).chrome.tabs; };
         const { tabs, settings: settingsIndex } = display._tabList();
@@ -89,6 +90,22 @@ module.exports = async function screenTest() {
         const bar = new Recorder(1600, 520);
         header(bar, t, 0, 0, 1600, 52, spec.title, tabs, 0, [], true, true);
         display.tabs = bar.tabRects;
+        function homeAndReturn() {
+            visible = false;
+            onVisible('MAIN', visible);
+            assert.strictEqual(display.sheet, null);
+            assert(!display.sheetTimer);
+            visible = true;
+            onVisible('MAIN', visible);
+        }
+        // A temporary sheet without a navigation lifecycle is dismissed.
+        const settingsTab = display.tabs[settingsIndex];
+        for (const phase of [1, 3]) display._touch(phase, settingsTab.x + settingsTab.w / 2, 20);
+        assert.strictEqual(display._tabList().sel, settingsIndex);
+        homeAndReturn();
+        assert.strictEqual(display._tabList().sel, 0);
+        assert.strictEqual(display.focusTab, null);
+        assert.strictEqual(display.focusKey, null);
         for (const i of [1, 2, 0]) {
             const rect = display.tabs[i];
             for (const phase of [1, 3]) display._touch(phase, rect.x + rect.w / 2, 20);
@@ -183,7 +200,7 @@ module.exports = async function screenTest() {
         const menu = listSheet(settings, null, {
             preview: (cv, theme, row) => settingsPane(cv, theme, row, settings),
             first: rows.first,
-            extra: () => rows.rows().concat({
+            extra: () => rows.rows({
                 label: 'QR log', value: "The app's log as codes to photograph",
                 open: () => qrLogSheet({ app: spec.id, version: spec.version, text: () => 'Preview' }),
             }),
@@ -197,8 +214,27 @@ module.exports = async function screenTest() {
         const settle = () => new Promise(resolve => setImmediate(resolve));
         try {
             assert(display.openSheet(menu));
+            homeAndReturn();
+            assert.strictEqual(display.sheet, menu);
+            assert.strictEqual(display._tabList().sel, settingsIndex);
+            assert.strictEqual(display.focusTab, null);
+            // Restore by identity even when a conditional row is inserted while hidden.
+            menu.move(2);
+            visible = false;
+            onVisible('MAIN', visible);
+            values.screen = 'centre';
+            visible = true;
+            onVisible('MAIN', visible);
+            assert.strictEqual(menu.rows()[menu.focus].key, 'sides');
+            menu.move(-1);
+            visible = false;
+            onVisible('MAIN', visible);
+            values.screen = 'cluster';
+            visible = true;
+            onVisible('MAIN', visible);
+            assert.strictEqual(menu.focus, 0);
             assert.strictEqual(menu.rows()[0].label, 'Show side camera');
-            assert.strictEqual(menu.rows()[4].label, 'Stop all');
+            assert.deepStrictEqual(menu.rows().slice(-3).map(row => row.label), ['Settings history', 'QR log', 'Stop all']);
             assert(display.sheetTargets.every(q => q.x === 40 && q.x + q.w === 870));
             menu.move(-1);
             assert.strictEqual(menu.focus, 0);
@@ -211,14 +247,8 @@ module.exports = async function screenTest() {
             knob(1, false, 7);
             assert.strictEqual(display.sheetHead, false);
             assert.strictEqual(menu.focus, 0);
-            await tap(850, 476);
-            assert.strictEqual(panic.on, false);
-            await tap(850, 476);
-            assert.strictEqual(panic.on, true);
-            await tap(850, 476);
-            assert.strictEqual(panic.on, false);
             assert.deepStrictEqual(menu.rows().map(row => row.kind),
-                ['toggle', 'dropdown', 'dropdown', 'dropdown', null, 'more', 'more']);
+                ['toggle', 'dropdown', 'dropdown', 'dropdown', 'more', 'more', null]);
             await tap(790, 156);
             assert.strictEqual(values.enabled, false);
             await tap(840, 156);
@@ -257,6 +287,7 @@ module.exports = async function screenTest() {
             }
             assert.strictEqual(settings.display('screen'), 'Centre screen');
             assert.strictEqual(menu.rows()[2].label, 'Window position');
+            assert.strictEqual(menu.rows()[7].label, 'Stop all');
             assert.strictEqual(values.centreCorner, 'topLeft');
             menu.move(1);
             display._paintSheet();
@@ -307,16 +338,50 @@ module.exports = async function screenTest() {
             menu.release();
             await tap(800, 236);
             assert.strictEqual(menu.picker.focus, 3);
+            homeAndReturn();
+            assert.strictEqual(menu.picker, null);
+            assert.strictEqual(menu.rows()[menu.focus].key, 'hideDelay');
+            assert.strictEqual(values.hideDelay, 3);
+            await tap(800, 236);
+            assert.strictEqual(menu.picker.focus, 3);
             assert(display.sheetTargets.every(q => q.y >= 0 && q.y + q.h <= 520));
             await tap(100, 150);
             assert.strictEqual(values.enabled, true);
-            await tap(800, 396);
+            await tap(850, 476);
+            assert.strictEqual(panic.on, false);
+            const positions = display.sheetTargets.map(q => q.y);
+            homeAndReturn();
+            assert.deepStrictEqual(display.sheetTargets.map(q => q.y), positions);
+            assert.strictEqual(menu.rows()[menu.focus].label, 'Stop all');
+            await tap(850, 476);
+            assert.strictEqual(panic.on, false);
+            await tap(850, 476);
+            assert.strictEqual(panic.on, true);
+            for (const [by, name] of [[spec.id, title], ['external_app', i18n.t('Another app')]]) {
+                panic.by = by;
+                const texts = [menu.rows()[6].value, description()];
+                banner({ roundRect() {}, text(s) { texts.push(s); } }, t, { by });
+                for (const text of texts.slice(0, 3)) {
+                    assert(text.includes(name), text);
+                    assert(!text.includes('_'));
+                }
+            }
+            panic.by = spec.id;
+            await tap(850, 476);
+            assert.strictEqual(panic.on, false);
+            await tap(800, 316);
             await settle();
             assert.strictEqual(menu.child.title, 'Settings history');
             await tap(1480, 76);
             await settle();
             assert.strictEqual(menu.child, null);
-            await tap(800, 476);
+            await tap(800, 396);
+            await settle();
+            assert.strictEqual(menu.child.title, 'QR log');
+            homeAndReturn();
+            assert.strictEqual(menu.child, null);
+            assert.strictEqual(menu.rows()[menu.focus].label, 'QR log');
+            await tap(800, 396);
             await settle();
             assert.strictEqual(menu.child.title, 'QR log');
             await tap(1390, 145);
@@ -348,6 +413,8 @@ module.exports = async function screenTest() {
             const aboutTab = display.tabs[aboutIndex];
             await tap(aboutTab.x + 20, aboutTab.y + 20);
             assert.strictEqual(display.sheet, null);
+            homeAndReturn();
+            assert.strictEqual(display._tabList().sel, aboutIndex);
             assert.strictEqual(display.tabInfo.sel, 1);
             const overviewTab = display.tabs[0];
             await tap(overviewTab.x + 20, overviewTab.y + 20);
