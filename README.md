@@ -49,7 +49,13 @@ If Overview shows **Cluster video busy**, another app may be using the available
 
 Installation uses [MGU Store](https://github.com/robertnisipeanu/mgu-store). Once a release is available from a configured source, select **Turn View Assist** and review the dependencies before installing. The video service includes the decoder. Both display services are required, even when you use just one screen. See the [dependency list and build instructions](docs/development.md).
 
+## Try it locally
+
+Run `npm run simulator` from the project root and open the [local preview](http://127.0.0.1:8078). Try turn signals, window placement and delayed hiding with test patterns or local clips. See the [simulator guide](docs/development.md#interactive-simulator) for the English app and setup instructions.
+
 ## Acknowledgements
+
+Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps/tree/410cd78f720b46b60399f57e25d50f0588dc4cda/kit/emu) for the head-unit emulator and browser renderer. Our development simulator extends them with turn and gear signals, camera responses and local video preview.
 
 Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) for the UI toolkit, [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) for the video and cluster components, and [MGU Store](https://github.com/robertnisipeanu/mgu-store) for distribution. The camera integration draws on [Drive Recorder in car-apps](https://github.com/IterioDev/car-apps) and [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam).
 

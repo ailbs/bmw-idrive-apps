@@ -49,7 +49,13 @@
 
 应用通过 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 安装。软件源提供可用版本后，在商店中选择「转向辅助」，核对依赖后安装。配套视频服务已包含解码器。即使只使用一块屏幕，也需要安装仪表和中控两套显示服务。详见[依赖清单和构建说明](docs/development.md)。
 
+## 本地体验
+
+在项目根目录运行 `npm run simulator`，打开[本地模拟器](http://127.0.0.1:8078)，即可测试转向触发、画面位置和延迟收起，也可以载入本地视频。详见[模拟器说明](simulator/)。
+
 ## 致谢
+
+感谢 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps/tree/410cd78f720b46b60399f57e25d50f0588dc4cda/kit/emu) 提供车机模拟器和浏览器渲染器。转向辅助在此基础上加入了转向与挡位模拟、摄像头应答和本地视频预览。模拟器仅用于开发。
 
 感谢 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 提供车机界面工具包，感谢 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 提供视频解码和仪表显示组件，也感谢 [MGU Store](https://github.com/robertnisipeanu/mgu-store) 提供应用分发平台。摄像头接入参考了 [car-apps 中的 Drive Recorder](https://github.com/IterioDev/car-apps) 和 [amn-sideview-cam](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) 的实现。
 

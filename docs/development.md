@@ -42,3 +42,11 @@ The Store needs sources that provide the declared versions. The service bundles 
 - Test with and without XView3D. Check that there are no XView3D polls while disabled or idle and no leftover reader after cancelling during setup. Delay XView3D availability and its first sample separately. Verify that no changeState request precedes that sample or interrupts an occupied parking view, even when an older idle reply arrives late. Verify that a conflicting camera state closes the picture. Compare the edges against marked targets on both sides with the original camera image and after cycling through BC pages.
 - With both video channels occupied, check the busy message in Overview. Release one channel during a continuous signal and verify recovery. Cancel the signal before a retry and confirm that the view stays closed. For a missing map or a layer error during playback, interrupt the video stream before the next control heartbeat and verify camera release and no new request until the signal changes or the centre screen is selected.
 - Record the hardware and firmware used. The current build has no vehicle validation.
+
+## Interactive simulator
+
+Run `npm run simulator` from the project root with Node.js 22.4+, npm and Python 3. Open [the browser preview](http://127.0.0.1:8078) in a WebGL 2 browser. For the English app use `npm run simulator -- --lang en`. To change the port add `--port 8090` after the npm separator. Stop with Ctrl+C.
+
+The first run enables both sides on the centre screen with a two-second delay. Use the signal buttons to change sides, cancel, activate hazards or select reverse. The instrument preview appears in the side panel. Optional videos play locally and are cropped to fill the frame. Real camera access, hardware decoding, latency, cluster feathering and BC transitions require separate verification.
+
+The [simulator](../simulator/) stages the existing app under `simulator/.local/dist/` and keeps settings in `simulator/.local/settings/`. It imports the service's routing and layout code. The app and service do not depend on it. Run `npm run test:simulator` for an isolated local HTTP, WebSocket and display routing test. No SDK or external repository is needed.
