@@ -48,6 +48,8 @@ You need a BMW iDrive 7 MGU with factory Surround View and access to both indivi
 
 For the instrument cluster, set **Instrument cluster → Central display area → Map view**. Check both edges of the picture while parked. Gauges can cover additional details.
 
+If no picture appears within three seconds of camera confirmation, or a picture disappears for three seconds, the app releases the camera. Reconnecting the video service does not restart the timer. Cancel the turn signal and activate it again to retry.
+
 If Overview shows **Cluster video busy**, another app may be using the available video channels. If Waze on cluster is showing a map on both the cluster and the head-up display, try HUD only. Turn View Assist retries every five seconds while the turn signal and video feed remain active. You can also select the centre screen.
 
 Installation uses [MGU Store](https://github.com/robertnisipeanu/mgu-store). Once a release is available from a configured source, select **Turn View Assist** and review the dependencies before installing. The video service includes the decoder. Both display services are required, even when you use just one screen. See the [dependency list and build instructions](docs/development.md).

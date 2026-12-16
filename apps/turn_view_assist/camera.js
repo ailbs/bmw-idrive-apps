@@ -32,6 +32,7 @@ class Camera {
         this.cookie = null;
         this.request = null;
         this.pending = null;
+        this.queued = null;
         this.failed = false;
         this.confirmed = false;
         this.retiring = false;
@@ -54,6 +55,11 @@ class Camera {
             (!match && now - this.since >= 3000))) this.failed = true;
         this.allowed = enabled && !this.retiring && !this.failed && (status === 'idle' || !!match);
         this.wanted = this.allowed ? side : null;
+        // Once invalid, a queued operation stays cancelled even if the same side returns.
+        // Registration also runs at idle, but a view needs a fresh secondary check.
+        const queued = this.queued;
+        if (queued && (!this.allowed || status !== 'idle' || queued.side !== side ||
+            (queued.method === 'changeState' && !checked))) this.queued = null;
         const live = match && this.request === this.wanted && !this.pending;
         if (live) this.confirmed = true;
         // Only the camera perspective follows the signal on the centre screen.
@@ -89,6 +95,7 @@ class Camera {
     async shutdown() {
         // After the watchdog stops there is no later tick to retry a failed
         // detach. Finish the in-flight call and release our remaining cookie.
+        this.queued = null;
         await this.pending;
         this.releaseFailed = null;
         this.update(false, null, null, null, Date.now());
@@ -96,11 +103,24 @@ class Camera {
     }
 
     issue(method, params, accept) {
-        this.pending = this.call(method, params).then(accept).catch((err) => {
+        let skipped = false;
+        this.queued = method === 'clientDetach' ? null : { method, side: this.side };
+        const valid = this.queued && (() => {
+            skipped = !this.queued;
+            this.queued = null; // Once dispatched, even a late registration must return its cookie.
+            return !skipped;
+        });
+        this.pending = this.call(method, params, valid).then(result => {
+            if (!skipped) accept(result);
+            else if (method === 'changeState') {
+                this.request = null;
+                this.retiring = true;
+            }
+        }).catch((err) => {
             this.log.warn(method + ': ' + err.message);
             if (method === 'clientDetach') this.releaseFailed = this.now + 3000;
             else if (!this.retiring) this.failed = true;
-        }).then(() => { this.pending = null; });
+        }).then(() => { this.queued = this.pending = null; });
     }
 }
 

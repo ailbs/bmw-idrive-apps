@@ -73,6 +73,7 @@ const watching = (iface) => watched.get(iface) || 0;
  * Build a proxy and subscribe to fields. handlers = { fieldName: fn(value) }.
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
+ * opts.onDisconnect(): invalidate cached samples synchronously when the provider goes away.
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
@@ -87,7 +88,7 @@ async function watch(iface, instance, handlers, log, opts) {
         const cfg = loadConfig(iface);
         const p = await nativeTick(() => someip.buildProxy(cfg, String(instance)).then((px) => px.init().then(() => px)));
         res.proxy = p;
-        let poll = null, down = false;
+        let poll = null, down = false, disconnected = false;
         // (the poll stopped too: it went on asking a proxy that was shut down)
         res.shutdown = () => { down = true; uncount(); if (poll) { clearInterval(poll); poll = null; } return Promise.resolve().then(() => p.shutdown && p.shutdown()).catch(() => {}); };
         const fields = Object.keys(handlers || {});
@@ -95,7 +96,7 @@ async function watch(iface, instance, handlers, log, opts) {
         // disconnect invalidates its result, even across a quick reconnect.
         const reads = new Map();
         const receive = (f, v) => {
-            if (down) return;
+            if (down || disconnected) return;
             reads.delete(f);
             try { handlers[f](v); } catch (e) { if (log) log.warn(iface + '.' + f + ': ' + e); }
         };
@@ -116,8 +117,12 @@ async function watch(iface, instance, handlers, log, opts) {
                 return p.subscribeToAvailability((a) => {
                     if (down) return;
                     res.available = !!a;
+                    disconnected = !a;
                     if (a) setImmediate(fetchAll);
-                    else reads.clear();
+                    else {
+                        reads.clear();
+                        if (opts && opts.onDisconnect) opts.onDisconnect();
+                    }
                 });
             } catch (e) { return null; /* older binding */ }
         });
@@ -128,7 +133,7 @@ async function watch(iface, instance, handlers, log, opts) {
                 if (log) log.warn('subscribe ' + iface + '.' + f + ': ' + e);
             }
         }
-        if (p.isAvailable && p.isAvailable()) { res.available = true; fetchAll(); }
+        if (p.isAvailable && p.isAvailable()) { disconnected = false; res.available = true; fetchAll(); }
         if (opts && opts.pollMs && !down) poll = setInterval(() => { if (res.available) setImmediate(fetchAll); }, opts.pollMs);
     } catch (e) {
         uncount();
@@ -147,11 +152,14 @@ async function proxy(iface, instance) {
 }
 
 /** Call a method on a proxy from proxy(); params = the method's argument struct. */
-function call(p, method, params, timeoutMs, whenIdle) {
+// canDispatch runs synchronously in the queued job, immediately before the SDK call.
+// A veto skips the call and resolves undefined. Unlike whenIdle, it may wait in line.
+function call(p, method, params, timeoutMs, whenIdle, canDispatch) {
     // Optional sampling must not queue behind camera control or outlive its owner.
     if (whenIdle && (running || lanes[0].length || lanes[1].length)) return Promise.resolve('BUSY');
     return nativeTick(() => {
         if (whenIdle && (!whenIdle() || lanes[0].length)) return 'BUSY';
+        if (canDispatch && !canDispatch()) return;
         return p.callMethod(method, params || {}, timeoutMs || 5000);
     }, true);
 }

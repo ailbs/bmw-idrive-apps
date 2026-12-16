@@ -13,6 +13,14 @@
 
 Only ICAM2Proxy receives camera control requests. For an eligible turn, the app starts a read-only XView3D CurrentState subscription before sending changeState. It waits for setup, availability and a fresh sample. Only a missing installed interface configuration (signals.watch returns missing=true) permits ICAM2Proxy alone. A provider that is starting, disconnected or failing to initialize does not authorize a new request. The signal reader permits one pending getter per field and discards its reply after a newer notification, disconnect or shutdown. The subscription stays active through a live closing delay. Ending or replacing that request invalidates its samples immediately and closes the subscription, even if setup is still in progress. When ICAM2Proxy reports idle, a matching DR_ACTIVE value from XView3D can confirm an existing request. A parking view, a conflicting active perspective or an unknown primary state blocks display. Losing the optional service or missing two one-second polls invalidates its sample. A primary transition from active to idle discards an older active sample. DR_STANDBY alone never confirms a view. A camera that ignores ICAM2Proxy requests remains unsupported.
 
+Kit's optional `watch` callback `onDisconnect` invalidates cached state immediately, even across a reconnect between two watchdog ticks. The provider's availability alone cannot authorize a view. Gear, indicator, ICAM2Proxy and XView3D each require a new sample after their own disconnect. The auxiliary watch stays open for recovery while its side is selected.
+
+### Queued camera calls
+
+Kit's `signals.call` accepts an optional sixth argument, a synchronous dispatch check. The call waits in the normal queue even if the SDK is busy. A failed check skips the SDK method and resolves with `undefined`. The existing fifth argument still reserves idle-only sampling for diagnostics.
+
+The session refreshes vehicle and display state immediately before dispatch. Camera registration and perspective changes lose permission when interrupted, even if the original direction returns before the queue drains. A perspective change also requires an idle camera and a current secondary check. This uses the latest locally observed signals, so it cannot exclude a change on the vehicle after the check. Shutdown cancels queued acquisitions, waits for any submitted call and releases the owned client. Client release never goes through the cancellation check.
+
 ## Optional blind spot warning
 
 The [monitor](../apps/turn_view_assist/blindspot/monitor.js) starts only when enabled and the video service confirms a visible view. It samples immediately and every 300 ms, including during delayed hide. Hiding the video or changing sides invalidates the previous session. The reader uses Kit Diag and InternalTasu to read BDC 0x40, service 0x22, DID D347. The SDK method timeout is 150 ms. The 250 ms sample budget includes initial setup, dispatch and reply. An early reply is held until the transport accepts the request. A busy queue, busy transport or ECU busy response (0x21) skips one cycle. Other explicit ECU refusals stop polling for that view. Missing results clear the indication. A sample also expires after 600 ms. Camera control remains independent.
@@ -36,6 +44,12 @@ The exclusive overlay temporarily covers lower map layers. It leaves the rendere
 The bridge replies to each control request with W (waiting for decoder), R (ready), V (visible), B (video capacity exhausted) or E (map absent, layer refused for another reason or active layer failed). A capacity refusal discards the rejected layer and queued picture. The next live frame after five seconds retries the layer while the request is still active. When an active layer fails, the bridge drops the layer and any queued frame and closes its renderer connection. The failure stays with the current command across a video stall or decoder restart, until the command changes or its lease expires. An E response immediately withdraws video and detaches the camera client. The ready reply to that withdrawal cannot reopen the view during the same signal. A new signal, a different side or a switch to the centre screen allows a fresh request. Switching screens or ending the request closes that view.
 
 On a bench, check the actual edges with marked targets on both sides, cycle BC views, trigger navigation and vehicle alerts, and check that the original map returns after a signal ends. Confirm that camera details and vehicle messages remain legible on the target firmware.
+
+## Video availability
+
+The session tracks the selected side and display location. It allows three seconds from the first display command for a visible reply. Once the picture is visible, losing visibility starts a new three-second recovery period. The bridge hides stalled video after 350 ms. A decoder restart or a temporary service disconnect cannot extend the recovery period. If the service is unavailable, the app releases its camera request immediately. A return within the remaining time permits recovery.
+
+At timeout the session withdraws the picture and releases its camera request. It will not request that side again until the indicator changes. Changing the display location while waiting gives the new location its own deadline. A capacity refusal means frames are arriving, so the existing five-second cluster retry remains available. Reverse, a parking view or a cancelled signal still takes priority over recovery.
 
 ## When a view closes
 

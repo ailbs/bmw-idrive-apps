@@ -1,0 +1,178 @@
+'use strict';
+const assert = require('assert');
+const path = require('path');
+const EventEmitter = require('events');
+const { Route } = require('../tools/turn-view-assist-service/bridge');
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+// Run the camera session against the real bridge, with simulated vehicle
+// notifications, decoder frames and display visibility. Advance the clock
+// without sleeping. Each step renews the same command as the 200 ms heartbeat.
+async function drive(background, screen, scenario) {
+    const clock = Date.now;
+    let now = clock(), change, full = false;
+    const start = now;
+    const config = { enabled: true, screen, centreCorner: 'topLeft', hideDelay: 2, sides: 'both' };
+    const events = {}, calls = [], warnings = [];
+    const idle = { application: 'OFF' };
+    const route = new Route(() => ({
+        frame() { this.visible = !full; this.problem = full ? 'full' : null; },
+        close() {},
+    }), () => now);
+    const connect = () => route.connect(() => {});
+    connect();
+    const link = {
+        command: '0', status: 'ready',
+        send(command) {
+            this.command = command;
+            this.status = { V: 'visible', R: 'ready', W: 'waiting', B: 'clusterFull' }[route.select(command)];
+        },
+        tick(enabled) { this.send(enabled ? this.command : '0'); },
+    };
+    const interval = global.setInterval;
+    let tick;
+    global.setInterval = (fn, ms) => {
+        assert.strictEqual(ms, 200);
+        tick = fn;
+    };
+    const session = await background({
+        app: new EventEmitter(), log: { warn: msg => warnings.push(msg) }, onPanic() {},
+        settings: { get: k => config[k], onChange(fn) { change = fn; } },
+        signals: {
+            async watch(name, instance, handlers) {
+                Object.assign(events, handlers);
+                if (name.endsWith('XView3D')) handlers.CurrentState(idle);
+                return { available: true, shutdown() {} };
+            },
+            async call(proxy, method, args) {
+                calls.push(method);
+                if (method === 'clientAttach') return 42;
+                assert.strictEqual(args.cookie, 42);
+                const state = method === 'clientDetach' ? idle : args.desiredState;
+                setImmediate(() => events.currentState(state));
+            },
+        },
+    }, link).finally(() => { global.setInterval = interval; });
+    const gear = stage => events.DataPowerTrain2({ statusGearSelectionDrive: stage });
+    const turn = events.StatusFunctionsIndicators;
+    async function step(frames = false) {
+        now += 200;
+        route.expire();
+        if (frames) route.frame(route.request, null);
+        tick();
+        if ((now - start) % 1000 === 0) events.CurrentState(idle);
+        await flush();
+    }
+    async function advance(count, frames) {
+        for (let i = 0; i < count; i++) await step(frames);
+    }
+    try {
+        Date.now = () => now;
+        gear('_1');
+        events.currentState(idle);
+        await flush();
+        turn(7);
+        await flush();
+        await step();
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CL' : 'HL');
+        if (scenario === 'restart') {
+            // One continuous signal. Decoder quits before producing a picture.
+            for (let i = 0; i < 4; i++) {
+                await advance(4);
+                route.disconnect();
+                await advance(5);
+                connect();
+                await advance(3);
+            }
+        } else {
+            await advance(2, true);
+            assert.strictEqual(session.snapshot().status, 'Live video');
+            await advance(3);
+            assert.strictEqual(route.screen, null);
+            if (scenario === 'parking') {
+                events.currentState({ application: 'TOPREARVIEW' });
+                await advance(18);
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
+                assert.strictEqual(route.command, '0');
+                assert.deepStrictEqual(warnings, []);
+                return;
+            }
+            if (scenario === 'opposite') {
+                await advance(10);
+                turn(8);
+                await advance(7);
+                await advance(3, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+                assert.deepStrictEqual(warnings, []);
+                return;
+            }
+            if (scenario === 'recover') {
+                await advance(8);
+                await advance(20, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                turn(0);
+                gear('R');
+                assert.strictEqual(route.command, '0');
+                await flush();
+                assert.strictEqual(calls.pop(), 'clientDetach');
+                assert.deepStrictEqual(warnings, []);
+                return;
+            }
+            if (scenario === 'switch') {
+                await advance(10);
+                config.screen = screen === 'cluster' ? 'centre' : 'cluster';
+                change('screen');
+                await advance(7);
+                full = config.screen === 'cluster';
+                await advance(28, true);
+                full = false;
+                await advance(2, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.deepStrictEqual(warnings, []);
+                return;
+            }
+            if (scenario === 'reverse') {
+                gear('R');
+                events.currentState({ application: 'RFK' });
+                await advance(20);
+                assert.strictEqual(route.command, '0');
+                assert.deepStrictEqual(warnings, []);
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
+                return;
+            }
+            await advance(16);
+        }
+        assert.strictEqual(route.command, '0', scenario);
+        assert.strictEqual(calls[calls.length - 1], 'clientDetach');
+        assert.strictEqual(warnings.length, 1);
+        const count = calls.length;
+        turn(7);
+        await advance(20, true);
+        assert.strictEqual(calls.length, count, 'same turn acquired the camera again');
+        turn(0);
+        await flush();
+        turn(8);
+        await advance(4, true);
+        assert.strictEqual(session.snapshot().status, 'Live video');
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+    } finally {
+        Date.now = clock;
+        await session.stop();
+    }
+}
+
+module.exports = async function videoSession(root) {
+    const { background } = require(path.join(root, 'session'));
+    const failures = [];
+    for (const screen of ['cluster', 'centre']) {
+        for (const scenario of ['restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite']) {
+            try { await drive(background, screen, scenario); }
+            catch (e) { failures.push(screen + ' ' + scenario + ': ' + e.stack); }
+        }
+    }
+    if (failures.length) throw new Error(failures.join('\n'));
+    console.log('OK: 14 video session scenarios');
+};

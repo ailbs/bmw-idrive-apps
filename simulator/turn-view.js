@@ -15,8 +15,12 @@ async function attach(hu, impl, publish) {
     const diagnostic = require('./blindspot').install(hu);
     const { geometry, centreGeometry } = require('../tools/turn-view-assist-service/warning');
     let side;
-    ctx.signals.call = async (proxy, method, args, timeout, whenIdle) => {
+    ctx.signals.call = async (proxy, method, args, timeout, whenIdle, canDispatch) => {
         if (whenIdle && !whenIdle()) return 'BUSY';
+        if (canDispatch) {
+            await Promise.resolve();
+            if (!canDispatch()) return;
+        }
         switch (method) {
         case 'sendTasuRequest': return diagnostic(args);
         case 'clientAttach': return 11;

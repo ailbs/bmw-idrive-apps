@@ -10,7 +10,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 // Run the bundled reader with the native proxy boundary simulated. The getter
 // may complete after a notification, a disconnect or a complete shutdown.
 async function readerTest(kit) {
-    let notify, availability, poll;
+    let notify, availability, poll, losses = 0;
     const reads = [], values = [];
     const proxy = {
         async init() {},
@@ -33,7 +33,7 @@ async function readerTest(kit) {
     const { watch } = context.module.exports;
     assert((await watch('missing', '1', {})).missing);
     assert(!(await watch('broken', '1', {})).missing);
-    const sub = await watch('XView3D', '1', { CurrentState: v => values.push(v) }, console, { pollMs: 1000 });
+    const sub = await watch('XView3D', '1', { CurrentState: v => values.push(v) }, console, { pollMs: 1000, onDisconnect() { losses++; } });
     notify('RFK');
     reads.shift()('OFF');
     await flush();
@@ -41,6 +41,8 @@ async function readerTest(kit) {
     poll();
     await flush();
     availability(false);
+    assert.strictEqual(losses, 1);
+    notify('late');
     availability(true);
     await flush();
     reads.shift()('OFF');
@@ -130,7 +132,19 @@ module.exports = async function lifecycleTest(root) {
     } finally { await session.stop(); }
 
     const causes = ['reverse', 'invalid', 'hazards', 'opposite', 'panic', 'disable', 'sleep', 'shutdown', 'parking'];
+    const kit = require(path.join(root, 'kit/signals'));
+    await queueRecovery(require(path.join(root, 'camera')).Camera, kit);
+    for (const screen of ['cluster', 'centre']) await frameTimeout(background, screen);
     let total = 0;
+    for (const operation of ['clientAttach', 'changeState']) {
+        for (const cause of causes.concat(['cancel', 'link', 'signal', 'other', 'restore', 'valid',
+            'DataPowerTrain2', 'StatusFunctionsIndicators', 'currentState', 'CurrentState',
+            ...(operation === 'changeState' ? ['secondary', 'secondaryLost', 'sameView'] : [])])) {
+            try { await queuedRequest(background, kit, operation, cause); }
+            catch (e) { e.message = [operation, cause, e.message].join(' '); throw e; }
+            total++;
+        }
+    }
     for (const screen of ['cluster', 'centre']) {
         for (const side of [7, 8]) {
             for (const phase of ['checking', 'requesting', 'live', 'delay']) {
@@ -216,4 +230,223 @@ async function interruption(background, screen, side, phase, cause) {
     } finally { await session.stop(); }
     assert.strictEqual(clients.size, 0);
     assert.strictEqual(readers, 0);
+}
+
+// Block the real Kit queue until the session has processed the interruption.
+// Only callMethod counts as reaching the vehicle.
+async function queuedRequest(background, kit, operation, cause) {
+    const events = {}, calls = [], warnings = [], app = new EventEmitter();
+    const config = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 2 };
+    const idle = { application: 'OFF' };
+    const link = { status: 'ready', send: assert.fail, tick() {} };
+    const proxy = { callMethod(method, args) {
+        calls.push(method);
+        if (method === 'clientAttach') return 0;
+        assert.strictEqual(args.cookie, 0);
+    } };
+    const primary = { available: true, proxy, shutdown() {} };
+    const secondary = { available: true, shutdown() {} };
+    let panic, change, resume, operationDone;
+    const queued = [], disconnect = {};
+    const session = await background({
+        app, log: { warn: msg => warnings.push(msg) }, onPanic(fn) { panic = fn; },
+        settings: { get: key => config[key], onChange(fn) { change = fn; } },
+        signals: {
+            async watch(name, instance, handlers, log, opts) {
+                Object.assign(events, handlers);
+                const sub = name.endsWith('XView3D') ? secondary : name.endsWith('ICAM2Proxy') ? primary : { ...primary };
+                if (opts && opts.onDisconnect) disconnect[Object.keys(handlers)[0]] = () => {
+                    sub.available = false;
+                    opts.onDisconnect();
+                    sub.available = true;
+                };
+                if (!name.endsWith('XView3D')) return sub;
+                handlers.CurrentState(idle);
+                return secondary;
+            },
+            call(...args) {
+                queued.push(args[1]);
+                const result = kit.call(...args);
+                if (args[1] === operation) operationDone = result;
+                return result;
+            },
+        },
+    }, link);
+    const turn = events.StatusFunctionsIndicators;
+    const gear = value => events.DataPowerTrain2({ statusGearSelectionDrive: value });
+    const cancel = {
+        reverse: () => gear('R'), invalid: () => gear(255), hazards: () => turn(6),
+        opposite: () => turn(8), cancel: () => turn(0), panic: () => panic(true),
+        disable: () => { config.enabled = false; change('enabled'); },
+        sleep: () => events.powerStateDetailed('SHUTDOWN_MODE_USER_OFF'),
+        shutdown: () => app.emit('shutdown'), parking: () => events.currentState({ application: 'RFK' }),
+        other: () => events.currentState({ application: 'DR_ACTIVE', perspective: 4 }),
+        sameView: () => events.currentState({ application: 'DR_ACTIVE', perspective: 3 }),
+        secondary: () => events.CurrentState({ application: 'TOPREARVIEW' }),
+        secondaryLost: () => { secondary.available = false; },
+        link: () => { link.status = 'offline'; },
+        signal: () => { primary.available = false; },
+        restore: () => { turn(0); turn(7); },
+        valid: () => turn(7),
+    };
+    try {
+        gear('P');
+        if (operation === 'changeState') {
+            events.currentState(idle);
+            await flush();
+        }
+        const block = kit.call({ callMethod: () => new Promise(resolve => { resume = resolve; }) }, 'block');
+        await flush();
+        turn(7);
+        if (operation === 'clientAttach') events.currentState(idle);
+        await flush();
+        assert.strictEqual(queued[queued.length - 1], operation);
+        assert(!calls.includes(operation));
+        (disconnect[cause] || cancel[cause])();
+        resume();
+        await block;
+        await operationDone;
+        const expected = operation === 'changeState' ? ['clientAttach'] : [];
+        if (disconnect[cause]) {
+            // Availability is back. Unrelated notifications must not authorize
+            // a new acquisition before the lost field actually reports again.
+            await flush();
+            if (cause !== 'currentState') events.currentState(idle);
+            if (cause !== 'StatusFunctionsIndicators') turn(7);
+            await flush();
+            if (expected.length) expected.push('clientDetach');
+            assert.deepStrictEqual(calls, expected);
+            const sample = {
+                DataPowerTrain2: () => gear('P'), StatusFunctionsIndicators: () => turn(7),
+                currentState: () => events.currentState(idle), CurrentState: () => events.CurrentState(idle),
+            };
+            sample[cause]();
+            await flush();
+            turn(7);
+            await flush();
+            events.currentState(idle);
+            await flush();
+            expected.push('clientAttach', 'changeState');
+        }
+        await session.stop();
+        if (cause === 'valid') expected.push(operation);
+        if (expected.length) expected.push('clientDetach');
+        assert.deepStrictEqual(calls, expected);
+        assert.deepStrictEqual(warnings, []);
+    } finally {
+        if (resume) resume();
+        await session.stop();
+    }
+}
+
+// A cancelled request cannot authorize a frame. Its replacement may proceed
+// after release, and a late attach reply must still be released on shutdown.
+async function queueRecovery(Camera, kit) {
+    const sent = [], frames = [], idle = { application: 'OFF' };
+    let finishAttach;
+    const proxy = { callMethod(method, args) {
+        sent.push(method === 'changeState' ? args.desiredState.perspective : method);
+        if (method === 'clientAttach') return new Promise(resolve => { finishAttach = resolve; });
+        assert.strictEqual(args.cookie, 42);
+    } };
+    const camera = new Camera((method, args, valid) => kit.call(proxy, method, args, 2500, undefined, valid),
+        frame => frames.push(frame), { warn: assert.fail });
+    const update = (side, state = idle) => camera.update(true, side, 'cluster', state, Date.now());
+    async function attach(side) {
+        update(side);
+        await flush();
+        finishAttach(42);
+        await camera.pending;
+    }
+    await attach('left');
+    update('left');
+    update('right');
+    await camera.pending;
+    update('right', { application: 'DR_ACTIVE', perspective: 3 });
+    update('right'); // A change of state must not cancel the queued release.
+    await camera.pending;
+    await attach('right');
+    update('right');
+    await camera.pending;
+    update('right', { application: 'DR_ACTIVE', perspective: 4 });
+    await camera.shutdown();
+    assert.deepStrictEqual(frames, ['CR', '0']);
+    assert.deepStrictEqual(sent, ['clientAttach', 'clientDetach', 'clientAttach', 4, 'clientDetach']);
+
+    update('left');
+    await flush();
+    const closing = camera.shutdown();
+    finishAttach(42);
+    await closing;
+    assert.deepStrictEqual(sent.slice(5), ['clientAttach', 'clientDetach']);
+    assert.strictEqual(camera.cookie, null);
+}
+
+async function frameTimeout(background, screen) {
+    const clock = Date.now;
+    let now = clock();
+    const events = {}, calls = [], commands = [], warnings = [];
+    const config = { enabled: true, screen, centreCorner: 'topRight', sides: 'both', hideDelay: 3 };
+    const idle = { application: 'OFF' }, active = { application: 'DR_ACTIVE', perspective: 3 };
+    const link = { status: 'ready', tick() {}, send(command) { commands.push(command); this.status = 'ready'; } };
+    const session = await background({
+        app: new EventEmitter(), log: { warn: msg => warnings.push(msg) }, onPanic() {},
+        settings: { get: key => config[key], onChange() {} },
+        signals: {
+            async watch(name, instance, handlers) {
+                Object.assign(events, handlers);
+                if (name.endsWith('XView3D')) handlers.CurrentState(idle);
+                return { available: true, shutdown() {} };
+            },
+            async call(proxy, method) { calls.push(method); return 42; },
+        },
+    }, link);
+    const turn = events.StatusFunctionsIndicators;
+    async function start() {
+        turn(0);
+        events.currentState(idle);
+        await flush();
+        turn(7);
+        await flush();
+        now += 1200; // Camera confirmation and first picture have separate budgets.
+        events.currentState(active);
+        assert.strictEqual(commands.pop(), screen === 'cluster' ? 'CL' : 'HR');
+    }
+    try {
+        Date.now = () => now;
+        events.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
+        await start();
+        now += 2999;
+        turn(7);
+        assert.deepStrictEqual(commands, []);
+        now++;
+        turn(7);
+        await flush();
+        assert.deepStrictEqual(commands.splice(0), ['0']);
+        assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
+        events.currentState(idle);
+        now += 5000;
+        turn(7);
+        await flush();
+        assert.strictEqual(calls.length, 3);
+        assert.strictEqual(session.snapshot().status, 'Camera unavailable');
+        await start();
+        if (screen === 'cluster') {
+            link.status = 'clusterFull';
+            now += 5100;
+            turn(7);
+            assert.strictEqual(session.snapshot().status, 'Cluster video busy');
+        }
+        now += 2999;
+        link.status = 'visible';
+        turn(7);
+        now += 5000;
+        turn(7);
+        assert.strictEqual(session.snapshot().status, 'Live video');
+        assert.deepStrictEqual(commands, []);
+        assert.strictEqual(warnings.length, 1);
+    } finally {
+        Date.now = clock;
+        await session.stop();
+    }
 }

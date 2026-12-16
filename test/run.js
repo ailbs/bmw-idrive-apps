@@ -667,6 +667,7 @@ function packaging() {
     await require('./blindspot')(appRoot);
     await require('./diagnostic-timing')(appRoot);
     await require('./lifecycle')(appRoot);
+    await require('./video-session')(appRoot);
     await delayTest();
     frameTest();
     await require('./cluster')();
