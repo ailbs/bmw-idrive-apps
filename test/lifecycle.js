@@ -68,7 +68,7 @@ module.exports = async function lifecycleTest(root) {
     const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
     let failRelease = false, closed = 0;
     const session = await background({
-        app, log: { warn: msg => warnings.push(msg) }, onPanic() {},
+        app, log: { info() {}, warn: msg => warnings.push(msg) }, onPanic() {},
         settings: { get: key => config[key], onChange() {} },
         signals: {
             async watch(name, instance, handlers) {
@@ -249,7 +249,7 @@ async function queuedRequest(background, kit, operation, cause) {
     let panic, change, resume, operationDone;
     const queued = [], disconnect = {};
     const session = await background({
-        app, log: { warn: msg => warnings.push(msg) }, onPanic(fn) { panic = fn; },
+        app, log: { info() {}, warn: msg => warnings.push(msg) }, onPanic(fn) { panic = fn; },
         settings: { get: key => config[key], onChange(fn) { change = fn; } },
         signals: {
             async watch(name, instance, handlers, log, opts) {
@@ -350,7 +350,7 @@ async function queueRecovery(Camera, kit) {
         assert.strictEqual(args.cookie, 42);
     } };
     const camera = new Camera((method, args, valid) => kit.call(proxy, method, args, 2500, undefined, valid),
-        frame => frames.push(frame), { warn: assert.fail });
+        frame => frames.push(frame), { info() {}, warn: assert.fail });
     const update = (side, state = idle) => camera.update(true, side, 'cluster', state, Date.now());
     async function attach(side) {
         update(side);
@@ -390,7 +390,7 @@ async function frameTimeout(background, screen) {
     const idle = { application: 'OFF' }, active = { application: 'DR_ACTIVE', perspective: 3 };
     const link = { status: 'ready', tick() {}, send(command) { commands.push(command); this.status = 'ready'; } };
     const session = await background({
-        app: new EventEmitter(), log: { warn: msg => warnings.push(msg) }, onPanic() {},
+        app: new EventEmitter(), log: { info() {}, warn: msg => warnings.push(msg) }, onPanic() {},
         settings: { get: key => config[key], onChange() {} },
         signals: {
             async watch(name, instance, handlers) {

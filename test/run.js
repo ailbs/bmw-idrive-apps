@@ -630,6 +630,14 @@ function packaging() {
     assert.deepStrictEqual(Object.keys(tool.requires).sort(), ['cluster-render', 'idrive7-renderd']);
     assert(!/waze-on-cluster|Maps on cluster/i.test(JSON.stringify([repo, spec, tool])));
     const dir = repo.tools[0].path;
+    for (const name of ['turn-view-assist.service', 'turn-view-assist-decoder.service']) {
+        assert(tool.units.some(u => u.name === name), name);
+        const service = fs.readFileSync(path.join(dir, name), 'utf8').split('[Service]')[1].split(/^\[/m)[0];
+        for (const key of ['StandardOutput', 'StandardError']) {
+            const entries = service.split('\n').filter(line => line.startsWith(key + '='));
+            assert.deepStrictEqual(entries, [key + '=journal'], name + ' ' + key);
+        }
+    }
     const unit = fs.readFileSync(path.join(dir, 'turn-view-assist-decoder.service'), 'utf8');
     assert(unit.includes('ExecStart=/var/opt/turn-view-assist-service/current/turn-view-assist-decoder '));
     assert(tool.files.some((f) => f.path === 'turn-view-assist-decoder' && f.mode === '0755'));

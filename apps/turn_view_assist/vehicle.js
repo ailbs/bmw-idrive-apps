@@ -59,7 +59,6 @@ function vehicle(cv, t, side, enabled, sides) {
             const u = x + offset * d;
             cv.stroke([[u - 12 * d,208],[u + 9 * d,228],[u - 12 * d,248]], 6, colour);
         }
-        cv.text(d < 0 ? 'Left' : 'Right', x, 296, 24, active ? colour : t.dim, { align: 'center' });
     }
     cv.blit(G.layer('turn-view-assist-car', 720, 390, body), 0, 0);
 }

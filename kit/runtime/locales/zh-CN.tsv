@@ -151,3 +151,9 @@ Show the mirror warning for the	在转向辅助画面中显示
 side shown in the camera view.	同侧后视镜的预警提示。
 Requires lane change warning.	需要车辆配备变道警告功能。
 Always check your mirrors.	请始终观察后视镜。
+System ready	系统就绪
+Inactive	未运行
+Enable the side camera in Settings.	请在设置中开启侧面摄像头
+Signal to see the camera on that side.	打开转向灯时显示对应侧画面
+Enabled	已开启
+Disabled	已关闭

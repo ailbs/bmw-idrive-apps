@@ -1,58 +1,41 @@
 'use strict';
 const { t: translate } = require('./kit/i18n');
 const G = require('./kit/gauges');
-const { toggle, dropdownArrow, settingPicker } = require('./kit/sheet');
 const { vehicle } = require('./vehicle');
-const right = { align: 'right' }, centre = { align: 'center' };
+const centre = { align: 'center' };
 const tabs = ['Overview', 'About'];
 
-const listLeft = 756, listWidth = 804, displayEdge = listLeft + listWidth - 28;
-
-function displayPicker(settings) {
-    const item = settings.item('screen');
-    const picker = settingPicker(settings, item, () => 'close');
-    picker.overlay = true;
-    picker.title = item.label;
-    picker.draw = (r, t) => {
-        r.fillRect(displayEdge - 40, 270, 40, 26, t.bg);
-        dropdownArrow(r, t, displayEdge, 283, true);
-        return picker.drawOptions(r, t, displayEdge, 283, 0, 35);
-    };
-    return picker;
-}
-
-function vehiclePane(cv, t, state, settings) {
+function overview(cv, t, state, settings) {
     const enabled = settings.get('enabled');
-    vehicle(cv, t, state.turn, enabled, settings.get('sides'));
-    const live = state.status === 'Live video' || state.status === 'Ready';
-    const dot = live ? '#4dd69e' : state.status === 'Off' ? t.tick : t.warn;
-    const w = cv.textWidth(state.status, 29);
-    cv.circle(346 - w / 2, 446, 6, dot);
-    cv.text(state.status, 373, 456, 29, t.text, centre);
-    cv.gradientRect(717, 75, 2, 394, [[0, t.bg], [0.3, t.tick], [0.7, t.tick], [1, t.bg]]);
-}
+    const sides = settings.get('sides');
+    vehicle(cv, t, state.turn, enabled, sides);
+    cv.gradientRect(717, 52, 2, 430, [[0, t.bg], [0.3, t.tick], [0.7, t.tick], [1, t.bg]]);
 
-function overview(cv, t, state, settings, sheet) {
-    vehiclePane(cv, t, state, settings);
-    const x = listLeft + 28, edge = displayEdge;
-    cv.text('Show side camera', x, 169, 32, t.text);
-    toggle(cv, t, edge, 157, settings.get('enabled'));
-    G.rowDivider(cv, listLeft, 220, listWidth);
-    cv.text('Camera display', x, 295, 32, t.text);
-    cv.text(settings.display('screen'), edge - 52, 295, 30, '#d0d5dd', right);
-    dropdownArrow(cv, t, edge, 283, false);
-    G.rowDivider(cv, listLeft, 346, listWidth);
-    cv.arc(x + 15, 412, 13, 15, 0, 360, t.dim);
-    cv.circle(x + 15, 405, 1.9, t.dim);
-    cv.line(x + 15, 411, x + 15, 419, 3, t.dim);
-    const hint = state.status === 'Cluster video busy' ? 'Retrying every 5 s. You can use the centre screen.' :
-        state.status === 'Cluster display unavailable' ? 'Select Map view or use the centre screen.' :
-        'Check both sides while parked';
-    cv.text(hint, x + 46, 421, 24, t.dim);
-    if (cv.own) {
-        cv.target(listLeft, 95, listWidth, 124, () => settings.cycle('enabled', 'user'), 'enabled', 5);
-        cv.target(listLeft, 221, listWidth, 124, () => sheet(displayPicker(settings)), 'screen', 5);
-    }
+    const status = state.status;
+    const title = status === 'Ready' ? 'System ready' : status === 'Off' ? 'Inactive' : status;
+    const dot = status === 'Ready' || status === 'Live video' ? '#4dd69e' : status === 'Off' ? t.tick : t.warn;
+    const cx = 1158;
+    cv.circle(cx - cv.textWidth(title, 40) / 2 - 17, 157, 9, dot);
+    cv.text(title, cx + 16, 171, 40, t.text, centre);
+    const hint = status === 'Cluster video busy' ? 'Retrying every 5 s. You can use the centre screen.' :
+        status === 'Cluster display unavailable' ? 'Select Map view or use the centre screen.' :
+        !enabled ? 'Enable the side camera in Settings.' :
+        status === 'Ready' ? { both: 'Signal to see the camera on that side.', left: 'Only a left turn signal shows video.',
+            right: 'Only a right turn signal shows video.' }[sides] : 'Check both sides while parked';
+    cv.text(hint, cx, 219, 25, '#bac2ce', centre);
+
+    const columns = [
+        ['Turn View Assist', enabled ? 'Enabled' : 'Disabled'],
+        ['Camera display', settings.display('screen')],
+        ['Blind spot warning', settings.get('blindSpot') ? 'Enabled' : 'Disabled'],
+    ];
+    columns.forEach(([label, value], i) => {
+        const x = cx + (i - 1) * 262;
+        if (i) cv.fillRect(x - 131, 304, 1.5, 56, t.tick);
+        cv.text(label, x, 313, 25, '#bac2ce', centre);
+        const size = Math.min(35, 236 * 35 / cv.textWidth(value, 35));
+        cv.text(value, x, 368, size, t.text, centre);
+    });
 }
 
 function about(cv, t, spec) {
@@ -74,11 +57,11 @@ function about(cv, t, spec) {
     });
 }
 
-function draw(cv, t, state, settings, page, spec, sheet) {
+function draw(cv, t, state, settings, page, spec) {
     cv.clear(t.bg);
     G.frame(cv, t, tabs, page, []);
     if (page === 1) about(cv, t, spec);
-    else overview(cv, t, state, settings, sheet);
+    else overview(cv, t, state, settings);
 }
 // The picker can move without committing. Explain the saved setting until
 // the user confirms a different value.

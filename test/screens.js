@@ -53,9 +53,15 @@ module.exports = async function screenTest() {
         spec.settings.forEach(s => { values[s.key] = s.default; });
         function page(index, state) {
             const r = new Recorder(1600, 520);
+            r.labels = [];
+            const text = r.text.bind(r);
+            r.text = (key, ...args) => {
+                r.labels.push(i18n.t(key));
+                return text(key, ...args);
+            };
             r.own = true;
             r.chrome = {};
-            draw(r, t, state, settings, index, spec, sh => display.openSheet(sh));
+            draw(r, t, state, settings, index, spec);
             return r;
         }
         function preview(name, r, sel) {
@@ -124,16 +130,29 @@ module.exports = async function screenTest() {
         assert.strictEqual(display.tabInfo.sel, 1);
         const aboutIndex = display._tabList().sel;
         assert.strictEqual(aboutIndex, 2);
-        assert.deepStrictEqual(off.targets.map(b => b.key), ['enabled', 'screen']);
-        off.targets[0].run();
-        assert.strictEqual(values.enabled, true);
+        assert.deepStrictEqual(off.targets, []);
+        preview('-off', off, 0);
+        function checkSummary(view, assist, screen, warning) {
+            assert.deepStrictEqual(view.labels.slice(-6), [
+                title, i18n.t(assist), i18n.t('Camera display'), i18n.t(screen),
+                i18n.t('Blind spot warning'), i18n.t(warning),
+            ]);
+        }
+        checkSummary(off, 'Disabled', 'Instrument cluster', 'Disabled');
+        settings.set('enabled', true, 'user');
         const home = page(0, { turn: null, status: 'Ready' });
+        checkSummary(home, 'Enabled', 'Instrument cluster', 'Disabled');
+        settings.set('blindSpot', true, 'user');
+        const both = page(0, { turn: null, status: 'Ready' });
+        checkSummary(both, 'Enabled', 'Instrument cluster', 'Enabled');
+        preview('-enabled', both, 0);
+        settings.set('blindSpot', false, 'user');
         const tap = async (x, y) => {
             for (const phase of [1, 3]) display._touch(phase, x, y);
             await Promise.resolve(); // The kit resolves a sheet action before dismissing it.
         };
         await display.present('MAIN_GFX', home, () => Promise.resolve());
-        assert.strictEqual(display.focusKey, 'tgt:enabled');
+        assert.strictEqual(display.focusKey, null);
         preview('', display.outRec, 0);
         await display.present('MAIN_GFX', page(0, { turn: 'left', status: 'Live video' }), () => Promise.resolve());
         preview('-left', display.outRec, 0);
@@ -142,61 +161,13 @@ module.exports = async function screenTest() {
             preview(name, display.outRec, 0);
         }
         await display.present('MAIN_GFX', home, () => Promise.resolve());
-        knob(2);
-        assert.strictEqual(display.focusTab, 0);
-        knob(3, false, 7);
-        assert.strictEqual(display.focusKey, 'tgt:enabled');
-        knob(3, false, 1);
-        assert.strictEqual(display.focusTab, 0);
-        knob(3, false, 7);
-        assert.strictEqual(display.focusKey, 'tgt:enabled');
-        try {
-            await tap(810, 283);
-            assert.strictEqual(display.sheet.title, 'Camera display');
-            assert.strictEqual(display._tabList().sel, 0);
-            const options = display.sheetTargets;
-            assert(options[0].y > 295 && options[1].y + options[1].h <= 520);
-            preview('-display', display.sheetRec, display._tabList().sel);
-            await tap(1520, 283);
+        for (const [x, y] of [[850, 150], [1520, 283], [896, 340], [1158, 340], [1420, 340]]) {
+            await tap(x, y);
             assert.strictEqual(display.sheet, null);
-            await tap(1520, 283);
-            const settingsTab = display.tabs[settingsIndex];
-            await tap(settingsTab.x + 20, settingsTab.y + 20);
-            assert.strictEqual(display.sheet, null);
-            assert.strictEqual(display._tabList().sel, 0);
-            await tap(1520, 283);
-            await tap(850, 150); // Dismiss over the camera switch without toggling it.
-            assert.strictEqual(display.sheet, null);
-            assert.strictEqual(values.enabled, true);
-            assert.strictEqual(values.screen, 'cluster');
-
-            assert.strictEqual(display.focusKey, 'tgt:screen');
-            knob(2);
-            assert.strictEqual(display.focusKey, 'tgt:enabled');
-            knob(3, true);
-            assert.strictEqual(display.focusKey, 'tgt:screen');
-            assert.strictEqual(display.sheet.focus, 0);
-            await tap(1400, 426);
-            assert.strictEqual(values.screen, 'centre');
-            assert.strictEqual(display.sheet, null);
-            await tap(1520, 283);
-            assert.strictEqual(display.sheet.focus, 1);
-            knob(2);
-            assert.strictEqual(display.sheet.focus, 0);
-            assert.strictEqual(values.screen, 'centre');
-            knob(2, false, 10); // Tilt left to cancel.
-            await Promise.resolve();
-            assert.strictEqual(display.sheet, null);
-            assert.strictEqual(values.screen, 'centre');
-            await tap(1520, 283);
-            knob(1);
-            knob(1, true);
-            await Promise.resolve();
-            assert.strictEqual(display.sheet, null);
-            assert.strictEqual(values.screen, 'cluster');
-        } finally {
-            display.closeSheet();
         }
+        assert.strictEqual(values.enabled, true);
+        assert.strictEqual(values.screen, 'cluster');
+        assert.strictEqual(values.blindSpot, false);
         const menu = listSheet(settings, null, {
             preview: (cv, theme, row) => settingsPane(cv, theme, row, settings),
             first: rows.first,
@@ -443,8 +414,9 @@ module.exports = async function screenTest() {
             const updated = page(0, { turn: null, status: 'Ready' });
             await display.present('MAIN_GFX', updated, () => Promise.resolve());
             await tap(1520, 283);
-            assert.strictEqual(display.sheet.focus, 1);
-            await tap(1520, 283);
+            assert.strictEqual(display.sheet, null);
+            assert.deepStrictEqual(updated.targets, []);
+            assert.strictEqual(updated.labels.at(-3), i18n.t('Centre screen'));
         } finally {
             display.closeSheet();
             menu.scroll(-160);

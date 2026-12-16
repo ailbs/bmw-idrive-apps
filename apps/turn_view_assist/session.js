@@ -11,11 +11,14 @@ const ICAM = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 async function background({ app, signals, settings, onPanic, log }, link) {
     if (!link) link = new Link(log, refresh, refresh);
     const blindSpot = createMonitor(signals, link, log);
-    let primary, deniedSide = null, waitingForLight = false;
+    let primary, primaryAt = 0, deniedSide = null, waitingForLight = false;
     let video = null, timedOutSide = null;
     let xview = null, viewTask = Promise.resolve();
     let turn = null, since = 0, reverse, panic = false, power = true, stopped = false;
     const watches = [];
+    log.info('Session start enabled=' + settings.get('enabled') + ' display=' + settings.get('screen'));
+    let lastStage;
+    const describe = v => v ? v.application + (v.perspective === undefined ? '' : '/' + v.perspective) : '-';
     const camera = new Camera((method, args, valid) => {
         // Availability, link state and sample age can change without a notification.
         const canDispatch = valid && (() => {
@@ -105,7 +108,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             else if (video.deadline !== null && now >= video.deadline) {
                 timedOutSide = side;
                 video = null;
-                log.warn('No video confirmation within ' + VIDEO_TIMEOUT_MS + ' ms');
+                log.warn('No video confirmation within ' + VIDEO_TIMEOUT_MS + ' ms: ' + side + ' ' + target + ' service=' + link.status);
             } else if (link.status === 'visible') video.deadline = null;
             else if (video.deadline === null) video.deadline = now + VIDEO_TIMEOUT_MS;
         }
@@ -114,11 +117,18 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         // may still be starting or reconnecting to an occupied camera.
         const sub = xview && xview.side === side && xview.sub;
         if (sub && (!sub.available || now - xview.at >= 2000)) xview.state = null;
-        const state = cameraState(primary, sub && xview.state);
+        const secondary = sub && xview.state;
+        const state = cameraState(primary, secondary);
         const checked = !!(sub && (sub.missing || (sub.available && xview.state)));
         // Keep the reader alive while waiting for its first post-reconnect sample.
         const reconnecting = xview && xview.side === side && xview.disconnected;
-        camera.update(allowed && !reconnecting, side, target, state, now, checked);
+        // Both providers must have reported again since the first call returned.
+        let sampledAt = 0;
+        if (checked && primary && primary.perspective !== 255 &&
+            (sub.missing || (mode(secondary) === 'idle' && secondary.perspective !== 255))) {
+            sampledAt = sub.missing ? primaryAt : Math.min(primaryAt, xview.at);
+        }
+        camera.update(allowed && !reconnecting, side, target, state, now, checked, sampledAt);
         if (camera.failed) video = null;
         if (!video && camera.output !== '0') video = { side, target, deadline: now + VIDEO_TIMEOUT_MS };
         watchSide(allowed && !camera.failed ? side : null);
@@ -134,6 +144,18 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             cluster && link.status === 'clusterFull' ? 'Cluster video busy' :
             hold ? 'Closing soon' : camera.output !== '0' && link.status === 'visible' ? 'Live video' :
             side || camera.cookie === null ? 'Waiting for camera' : 'Ready';
+        // Log transitions, never heartbeat ticks, image data or client cookies.
+        const stage = status + ' side=' + (side || '-') + ' display=' + target +
+            ' output=' + camera.output + ' service=' + link.status +
+            (online ? '' : ' icamUp=' + icam.available + ' lightUp=' + (light.available && !waitingForLight) +
+                ' gearUp=' + (gear.available && reverse !== undefined)) +
+            (side && allowed && !camera.failed && !checked ? ' awaiting=XView3D' : '');
+        if (stage !== lastStage) {
+            lastStage = stage;
+            log.info('Session ' + stage + ' icam=' + describe(primary) + ' xv=' +
+                (sub && sub.missing ? 'missing' : describe(secondary)) +
+                ' attached=' + (camera.cookie !== null) + ' request=' + (camera.request || '-'));
+        }
     }
     const [icam, light, gear, lifecycle] = await Promise.all([
         signals.watch(ICAM, '1', { currentState(v) {
@@ -141,6 +163,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             if (xview && mode(primary) === 'active' && mode(v) === 'idle' && mode(xview.state) === 'active') {
                 xview.state = null;
             }
+            primaryAt = Date.now();
             primary = v;
             refresh();
         } }, log, { pollMs: 1000, onDisconnect() { primary = null; refresh(); } }),

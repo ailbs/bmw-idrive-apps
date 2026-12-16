@@ -9,7 +9,7 @@ mgu.run({
         let page = 0;
         const render = () => {
             const cv = ctx.canvas(1600, 520);
-            draw(cv, ctx.theme(), ctx.background.snapshot(), ctx.settings, page, ctx.spec, sh => ctx.sheet(sh));
+            draw(cv, ctx.theme(), ctx.background.snapshot(), ctx.settings, page, ctx.spec);
             return ctx.ui.image('MAIN_GFX', cv);
         };
         const open = (index) => {

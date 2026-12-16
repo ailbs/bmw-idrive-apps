@@ -51,6 +51,12 @@ The session tracks the selected side and display location. It allows three secon
 
 At timeout the session withdraws the picture and releases its camera request. It will not request that side again until the indicator changes. Changing the display location while waiting gives the new location its own deadline. A capacity refusal means frames are arriving, so the existing five-second cluster retry remains available. Reverse, a parking view or a cancelled signal still takes priority over recovery.
 
+## Camera confirmation and diagnostics
+
+A successful changeState call acknowledges the call only. If the camera remains idle, the same client can ask for the same side once more after one second. The original three-second confirmation deadline stays in effect. Each available camera interface must report idle again after the first reply, with samples less than two seconds old. A missing XView3D interface leaves ICAM2Proxy as the sole source. The dispatch queue checks eligibility again. An active unexpected perspective (including zero) ends the request. A late matching confirmation cancels a queued retry and permits the original view.
+
+The app's rotating log records session transitions and camera call results. In Settings, open QR log to check the sequence. An entry with attempt=2 means the retry returned. Camera confirmation timeout means no matching view was confirmed. No video confirmation means the requested display did not acknowledge visibility in time. On the head unit, compare these entries with the turn-view-assist.service and turn-view-assist-decoder.service journals. The bridge logs decoder connections and the first usable decoded frame each time it opens a display. That frame alone does not establish visibility.
+
 ## When a view closes
 
 When switching sides, the app waits for the previous client to detach. An OFF notification during that release belongs to the old request. The delay starts only if the current view is already visible when the indicator turns off. A side or display change resets visibility. The app counts ordered replies to ignore outstanding acknowledgements for the previous view. Switching sides, using hazards, selecting reverse, disabling the feature, changing the delay or display, losing a signal or losing camera control ends the hold. The same settings apply to Overview and Settings.
@@ -67,9 +73,9 @@ The default package discovers language catalogs through [HMI descriptors](../kit
 
 ## Controls
 
-[Shared controls](../kit/runtime/sheet.js) draw checkboxes and inline selections for Overview, Settings and the QR log. The entire row responds to a tap. The filled radio button tracks the saved value while the red highlight follows the controller. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above the row when there is more room above and the list will not fit below.
+[Shared controls](../kit/runtime/sheet.js) draw checkboxes and inline selections for Settings and the QR log. The entire row responds to a tap. The filled radio button tracks the saved value while the red highlight follows the controller. Selection commits once. An outside tap or a left tilt dismisses the list without changing the value. Menus open above the row when there is more room above and the list will not fit below.
 
-Overview keeps the vehicle illustration. In full-screen Settings, `ctx.onSettingsPreview(draw)` receives the canvas, theme and focused row. The app draws the description on the right and returns the left list bounds as `{left, right}`. A numeric return value still sets just the left edge. The description reflects the saved value until selection is confirmed. The kit handles scrolling, focus and touch targets. The renderer draws the highlight behind the text. Tilt up from the first row to reach the active tab and down to return to the list.
+Overview is read-only. It shows the vehicle, live session status and the saved assist, display and blind spot settings. In full-screen Settings, `ctx.onSettingsPreview(draw)` receives the canvas, theme and focused row. The app draws the description on the right and returns the left list bounds as `{left, right}`. A numeric return value still sets just the left edge. The description reflects the saved value until selection is confirmed. The kit handles scrolling, focus and touch targets. The renderer draws the highlight behind the text. Tilt up from the first row to reach the active tab and down to return to the list.
 
 HOME preserves the active tab in memory until the app process exits. Ordinary tabs keep their page state. The display suspends navigation sheets that implement suspend/resume and stops their timer while hidden. The settings list keeps its scroll position and restores the focused row by key or label. Pickers, child pages and pending confirmations close. A fresh process starts on Overview. No navigation state is written to disk.
 

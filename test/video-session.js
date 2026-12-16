@@ -14,7 +14,7 @@ async function drive(background, screen, scenario) {
     let now = clock(), change, full = false;
     const start = now;
     const config = { enabled: true, screen, centreCorner: 'topLeft', hideDelay: 2, sides: 'both' };
-    const events = {}, calls = [], warnings = [];
+    const events = {}, calls = [], warnings = [], logs = [];
     const idle = { application: 'OFF' };
     const route = new Route(() => ({
         frame() { this.visible = !full; this.problem = full ? 'full' : null; },
@@ -36,8 +36,10 @@ async function drive(background, screen, scenario) {
         assert.strictEqual(ms, 200);
         tick = fn;
     };
+    const retryCase = scenario.startsWith('retry');
+    let attempts = 0, dispatch;
     const session = await background({
-        app: new EventEmitter(), log: { warn: msg => warnings.push(msg) }, onPanic() {},
+        app: new EventEmitter(), log: { info: msg => logs.push(msg), warn: msg => warnings.push(msg) }, onPanic() {},
         settings: { get: k => config[k], onChange(fn) { change = fn; } },
         signals: {
             async watch(name, instance, handlers) {
@@ -45,7 +47,19 @@ async function drive(background, screen, scenario) {
                 if (name.endsWith('XView3D')) handlers.CurrentState(idle);
                 return { available: true, shutdown() {} };
             },
-            async call(proxy, method, args) {
+            async call(proxy, method, args, timeout, whenIdle, valid) {
+                if (retryCase && method === 'changeState') {
+                    await Promise.resolve(); // Dispatch on the next native queue turn.
+                    assert.strictEqual(args.desiredState.perspective, 3);
+                    if (++attempts === 2 && scenario.startsWith('retryQueued')) {
+                        await new Promise(resolve => { dispatch = resolve; });
+                    }
+                    if (!valid()) return;
+                    calls.push(method);
+                    if (attempts === 2 && scenario === 'retrySuccess')
+                        setImmediate(() => events.currentState(args.desiredState));
+                    return;
+                }
                 calls.push(method);
                 if (method === 'clientAttach') return 42;
                 assert.strictEqual(args.cookie, 42);
@@ -74,6 +88,54 @@ async function drive(background, screen, scenario) {
         await flush();
         turn(7);
         await flush();
+        if (retryCase) {
+            const original = ['clientAttach', 'changeState'];
+            await advance(4);
+            assert.deepStrictEqual(calls, original);
+            await step(); // only XView3D refreshed
+            assert.deepStrictEqual(calls, original);
+            if (scenario === 'retryZero') {
+                events.currentState({ application: 'DR_ACTIVE', perspective: 0 });
+                await advance(20);
+                assert.deepStrictEqual(calls, original.concat('clientDetach'));
+                assert(logs.some(s => s.includes('icam=DR_ACTIVE/0')));
+                return;
+            }
+            if (scenario !== 'retryStale') events.currentState(idle);
+            await Promise.resolve();
+            if (scenario.startsWith('retryQueued')) {
+                assert(dispatch);
+                if (scenario === 'retryQueuedMatch') events.currentState({ application: 51, perspective: 3 });
+                else if (scenario === 'retryQueuedCancel') turn(0);
+                else if (scenario === 'retryQueuedHazard') turn(1);
+                else if (scenario === 'retryQueuedParking') events.CurrentState({ application: 'TOPREARVIEW' });
+                else gear('R');
+                dispatch();
+                await flush();
+                await advance(4, true);
+                assert.strictEqual(calls.filter(c => c === 'changeState').length, 1);
+                assert.strictEqual(route.command, scenario === 'retryQueuedMatch' ? (screen === 'cluster' ? 'CL' : 'HL') : '0');
+                return;
+            }
+            await flush();
+            if (scenario === 'retrySuccess') {
+                await advance(6, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.deepStrictEqual(calls, original.concat('changeState'));
+                assert(logs.some(s => s.includes('attempt=2')));
+                assert.strictEqual(logs.filter(s => s.includes('Live video')).length, 1);
+                return;
+            }
+            await advance(9);
+            assert(!calls.includes('clientDetach'));
+            await step();
+            assert.deepStrictEqual(calls, original.concat(scenario === 'retryStale' ? [] : ['changeState'], 'clientDetach'));
+            assert.strictEqual(warnings.length, 1);
+            assert(warnings[0].includes('Camera confirmation timeout'));
+            await advance(20);
+            assert.strictEqual(attempts, scenario === 'retryStale' ? 1 : 2);
+            return;
+        }
         await step();
         assert.strictEqual(route.command, screen === 'cluster' ? 'CL' : 'HL');
         if (scenario === 'restart') {
@@ -167,12 +229,15 @@ async function drive(background, screen, scenario) {
 module.exports = async function videoSession(root) {
     const { background } = require(path.join(root, 'session'));
     const failures = [];
+    const scenarios = ['restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
+            'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
+            'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero'];
     for (const screen of ['cluster', 'centre']) {
-        for (const scenario of ['restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite']) {
+        for (const scenario of scenarios) {
             try { await drive(background, screen, scenario); }
             catch (e) { failures.push(screen + ' ' + scenario + ': ' + e.stack); }
         }
     }
     if (failures.length) throw new Error(failures.join('\n'));
-    console.log('OK: 14 video session scenarios');
+    console.log('OK: ' + 2 * scenarios.length + ' video session scenarios');
 };

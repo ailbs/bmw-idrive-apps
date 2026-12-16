@@ -81,7 +81,10 @@ function control(socket, route) {
 }
 
 function serve() {
-    const route = new Route(screens.open, () => Math.floor(process.uptime() * 1000));
+    const route = new Route(command => {
+        console.info('Decoded frame received, opening display ' + command + ' request=' + route.request);
+        return screens.open(command);
+    }, () => Math.floor(process.uptime() * 1000));
     let owner, decoder, idle;
     const app = net.createServer((socket) => {
         if (owner) return socket.destroy();
@@ -99,8 +102,9 @@ function serve() {
     const feed = net.createServer((socket) => {
         if (decoder) return socket.destroy();
         decoder = socket;
+        console.info('Decoder connected');
         socket.on('error', (e) => console.warn('Decoder', e.message));
-        socket.on('close', () => { decoder = null; });
+        socket.on('close', () => { decoder = null; console.info('Decoder disconnected'); });
         receive(socket, route);
     });
     process.umask(0o117);

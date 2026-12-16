@@ -2,6 +2,7 @@
 
 // ICAM2Proxy.currentState. A parking view, another recorder or an unknown
 // application owns the camera until it explicitly returns to idle.
+const CONFIRM_MS = 3000, RETRY_MS = 1000;
 const VIEW = { left: 3, right: 4 };
 const CENTRE = { topLeft: 'HL', topRight: 'HR' };
 function mode(state) {
@@ -29,6 +30,7 @@ class Camera {
         this.call = call;
         this.display = display;
         this.log = log;
+        this.acceptedAt = null;
         this.cookie = null;
         this.request = null;
         this.pending = null;
@@ -41,7 +43,7 @@ class Camera {
 
     // Called on signal changes, camera notifications and the watchdog tick.
     // Hide synchronously, even if an old attach or changeState is in flight.
-    update(enabled, side, target, state, now, checked = true) {
+    update(enabled, side, target, state, now, checked = true, sampledAt = 0) {
         if (side !== this.side || enabled !== this.enabled) this.failed = false;
         this.enabled = enabled;
         this.side = side;
@@ -51,15 +53,23 @@ class Camera {
         // OFF can arrive before clientDetach completes. Once a request is
         // ending, its state and timeout no longer belong to the next turn.
         if (this.request && (!enabled || side !== this.request)) this.retiring = true;
-        if (this.request && !this.retiring && (status === 'busy' || (this.confirmed && !match) ||
-            (!match && now - this.since >= 3000))) this.failed = true;
+        if (this.request && !this.retiring && !this.failed) {
+            if (status === 'busy' || (status === 'active' && !match) || (this.confirmed && !match)) this.failed = true;
+            else if (!match && now - this.since >= CONFIRM_MS) {
+                this.failed = true;
+                this.log.warn('Camera confirmation timeout ' + side + ' after ' + CONFIRM_MS + ' ms');
+            }
+        }
         this.allowed = enabled && !this.retiring && !this.failed && (status === 'idle' || !!match);
         this.wanted = this.allowed ? side : null;
         // Once invalid, a queued operation stays cancelled even if the same side returns.
         // Registration also runs at idle, but a view needs a fresh secondary check.
+        const fresh = this.acceptedAt !== null && sampledAt > this.acceptedAt && now - sampledAt < 2000;
+        const retry = this.request && !this.confirmed && !this.retried && status === 'idle' &&
+            fresh && now - this.acceptedAt >= RETRY_MS;
         const queued = this.queued;
         if (queued && (!this.allowed || status !== 'idle' || queued.side !== side ||
-            (queued.method === 'changeState' && !checked))) this.queued = null;
+            (queued.method === 'changeState' && (!checked || (queued.retry && !fresh))))) this.queued = null;
         const live = match && this.request === this.wanted && !this.pending;
         if (live) this.confirmed = true;
         // Only the camera perspective follows the signal on the centre screen.
@@ -84,11 +94,19 @@ class Camera {
                 if (!Number.isInteger(cookie)) throw new Error('Invalid camera cookie');
                 this.cookie = cookie;
             });
-        } else if (this.wanted && !this.request && checked) {
+        } else if (this.wanted && (!this.request || retry) && checked) {
             const desiredState = { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: VIEW[side] };
-            this.request = side;
-            this.since = now;
-            this.issue('changeState', { cookie: this.cookie, desiredState }, () => {});
+            const repeat = !!this.request;
+            if (!repeat) {
+                this.request = side;
+                this.acceptedAt = null;
+                this.since = now;
+            }
+            this.retried = repeat;
+            this.issue('changeState', { cookie: this.cookie, desiredState }, () => {
+                this.acceptedAt = Date.now();
+                this.log.info('Camera ' + side + ' changeState returned, attempt=' + (repeat ? 2 : 1));
+            }, repeat);
         }
     }
 
@@ -102,9 +120,9 @@ class Camera {
         await this.pending;
     }
 
-    issue(method, params, accept) {
+    issue(method, params, accept, retry = false) {
         let skipped = false;
-        this.queued = method === 'clientDetach' ? null : { method, side: this.side };
+        this.queued = method === 'clientDetach' ? null : { method, side: this.side, retry };
         const valid = this.queued && (() => {
             skipped = !this.queued;
             this.queued = null; // Once dispatched, even a late registration must return its cookie.
@@ -112,7 +130,8 @@ class Camera {
         });
         this.pending = this.call(method, params, valid).then(result => {
             if (!skipped) accept(result);
-            else if (method === 'changeState') {
+            // A late confirmation can cancel the queued retry without cancelling the original.
+            else if (method === 'changeState' && !retry) {
                 this.request = null;
                 this.retiring = true;
             }
