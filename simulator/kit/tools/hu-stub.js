@@ -379,6 +379,7 @@ function runLive(stage, dataDir) {
 
     process.on('message', (m) => {
         if (m.t === 'turn') hu.simulate(m.value);
+        else if (m.t === 'lamp') hu.lamp(m.side, m.value);
         else if (m.t === 'set') settings.set(m.k, m.v);
         else if (m.t === 'ccu') {
             const e = m.ev;

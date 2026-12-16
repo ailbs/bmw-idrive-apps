@@ -3,23 +3,31 @@ const net = require('net');
 
 // A short renewable lease. Closing the socket also withdraws the picture.
 class Link {
-    constructor(log, onUnavailable) {
+    constructor(log, onUnavailable, onVisibility) {
         this.log = log;
         this.onUnavailable = onUnavailable;
+        this.onVisibility = onVisibility;
         this.status = 'offline';
         this.command = '0';
+        this.lamp = '';
         this.retry = 0;
         this.sent = this.obsolete = 0;
     }
+    warning(code) {
+        if (this.command === '0' || this.lamp === code) return;
+        this.lamp = code;
+        this.send(this.command);
+    }
     send(command) {
         if (command !== this.command) {
+            this.lamp = '';
             this.command = command;
             this.obsolete = this.sent;
             if (this.status !== 'offline' && this.status !== 'waiting') this.status = 'ready';
         }
         if (this.socket && !this.socket.connecting) {
             this.sent++;
-            this.socket.write(command + '\n');
+            this.socket.write(command + this.lamp + '\n');
         }
     }
     tick(enabled, now) {
@@ -40,15 +48,20 @@ class Link {
             received += bytes.length;
             if (received <= this.obsolete) return;
             const states = { W: 'waiting', R: 'ready', V: 'visible', B: 'clusterFull', E: 'clusterUnavailable' };
+            const visible = this.status === 'visible';
             this.status = states[String.fromCharCode(bytes[bytes.length - 1])] || 'offline';
             if (this.status === 'clusterUnavailable') this.onUnavailable();
+            else if (this.onVisibility && visible !== (this.status === 'visible')) this.onVisibility();
         });
         socket.on('error', (e) => this.log.warn('Video service: ' + e.message));
         socket.on('close', () => {
+            const visible = this.status === 'visible';
             this.socket = null;
             this.status = 'offline';
             this.command = '0';
             this.sent = this.obsolete = 0;
+            this.lamp = '';
+            if (visible && this.onVisibility) this.onVisibility();
         });
     }
 }

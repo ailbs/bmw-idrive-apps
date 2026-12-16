@@ -76,6 +76,11 @@
   <section>
     <h2>转向辅助 · 模拟信号</h2>
     <div class="row" id="sim-control"><button data-turn="7">左转</button><button data-turn="0">关灯</button><button data-turn="8">右转</button><button data-turn="6">双闪</button><button data-turn="R">倒挡</button></div>
+    <p class="dim">请先在应用设置中开启「盲区预警」</p>
+    <div class="row">
+      <label>左侧 <select data-lamp="left"></select></label>
+      <label>右侧 <select data-lamp="right"></select></label>
+    </div>
     <p id="viewState" style="color:#74caff">等待转向信号</p>
 <div id="mapTest" style="background:#06090f;aspect-ratio:1088/480;overflow:hidden;display:grid;place-items:center;color:#90a2b5">仪表地图区 · 模拟</div>
 <p class="dim">默认使用动态测试图。可选本地视频，仅在浏览器播放。关灯可退出倒挡。</p>

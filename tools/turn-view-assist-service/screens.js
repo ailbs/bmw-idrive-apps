@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('fs');
+const { composite, geometry, centreGeometry, centreRadius } = require('./warning');
 const { ClusterRender } = require('./cluster_render_client');
 const { RenderClient, videoOp } = require('./mgu_render_client');
 const { W, H, SIZE } = require('./frames');
@@ -96,11 +97,11 @@ class Cluster {
         }
         return true;
     }
-    frame(atlas) {
+    frame(atlas, lamp, brightness) {
         // Only a live request can retry. Closing the view leaves no timer behind.
         if (this.retryAt && process.uptime() >= this.retryAt) this.createLayer();
         if (!this.ref || this.keepWaiting()) return;
-        this.cr.frame(this.ref, atlas);
+        this.cr.frame(this.ref, lamp ? composite(atlas, geometry(lamp === 'L', this.layout.sx), brightness) : atlas);
     }
     close() { this.cr.close(); }
 }
@@ -144,7 +145,7 @@ function centreLayout(area, left) {
     const inset = 24;
     const w = Math.floor(Math.min(area.w * 0.44, (area.h - 2 * inset) * W / H));
     const h = Math.round(w * H / W);
-    return { x: left ? area.x + inset : area.x + area.w - w - inset, y: area.y + inset, w, h };
+    return { x: left ? area.x + inset : area.x + area.w - w - inset, y: area.y + inset, w, h, radius: h * centreRadius / H };
 }
 
 class Centre {
@@ -153,18 +154,18 @@ class Centre {
         this.video = new Video('/dev/shm/mgu-video-turn-view-assist-' + process.pid);
         gpu.on('ready', (screen, info) => {
             if (!info || !info.video) return console.warn('Renderer lacks video support');
-            const { x, y, w, h } = centreLayout(info.appArea, left);
+            const { x, y, w, h, radius } = centreLayout(info.appArea, left);
             gpu.place({ x, y, w, h, scale: 1, ox: 0, oy: 0 });
             gpu.video(1, this.video.file);
-            this.op = videoOp(1, 0, 0, w, h, 12);
+            this.op = videoOp(1, 0, 0, w, h, radius);
         });
         gpu.on('state', (s) => { this.visible = s.onScreen; });
         gpu.on('close', () => { this.visible = false; gpu.show(false); this.op = null; });
         gpu.connect();
     }
-    frame(atlas) {
+    frame(atlas, lamp, brightness) {
         if (!this.op) return;
-        this.video.write(atlas);
+        this.video.write(lamp ? composite(atlas, centreGeometry(lamp === 'L'), brightness) : atlas);
         this.gpu.frameWords(this.op);
         this.gpu.show(true);
     }

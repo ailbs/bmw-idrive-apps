@@ -27,7 +27,7 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.1.0 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.0 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
@@ -50,3 +50,7 @@ Run `npm run simulator` from the project root with Node.js 22.4+, npm and Python
 The first run enables both sides on the centre screen with a two-second delay. Use the signal buttons to change sides, cancel, activate hazards or select reverse. The instrument preview appears in the side panel. Optional videos play locally and are cropped to fill the frame. Real camera access, hardware decoding, latency, cluster feathering and BC transitions require separate verification.
 
 The [simulator](../simulator/) stages the existing app under `simulator/.local/dist/` and keeps settings in `simulator/.local/settings/`. It imports the service's routing and layout code. The app and service do not depend on it. Run `npm run test:simulator` for an isolated local HTTP, WebSocket and display routing test. No SDK or external repository is needed.
+
+### Blind spot verification
+
+Run `npm test` for diagnostic transport, decoded states, stale sessions, video controls and atlas checks. Run `npm run test:simulator` for both displays and closing delay. On a compatible test bench, compare both lamp bytes with the mirror indications, check that no reads occur while hidden, and measure latency, camera responsiveness and cluster mask clearance. Repeat with diagnostics unavailable. Browser simulation cannot validate firmware, physical lamp timing or OEM masks.

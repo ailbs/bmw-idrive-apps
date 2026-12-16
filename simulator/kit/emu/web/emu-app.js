@@ -40,6 +40,12 @@ try { gfxMod = await import('./gfx/mgu-gfx.js'); await newGfx(null); } catch (e)
 /* ---------------- WebSocket ---------------- */
 let ws = null;
 document.querySelectorAll('[data-turn]').forEach(b => { b.onclick = () => send({ t: 'turn', value: b.dataset.turn }); });
+document.querySelectorAll('[data-lamp]').forEach(select => {
+  for (const [value, text] of [[0, '熄灭'], [1, '常亮'], [2, '闪烁 1'], [3, '闪烁 2'], [4, '闪烁 3'], [13, '故障'], [255, '无效']]) {
+    select.add(new Option(text, value));
+  }
+  select.onchange = () => send({ t: 'lamp', side: select.dataset.lamp, value: Number(select.value) });
+});
 const send = (m) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
 const S = { app: null, spec: null, values: {}, stack: [], closed: false, status: 'connecting', conn: { on: false }, focus: null };
 // what arrived from the app (for the stats and "renderer not built")
@@ -98,7 +104,9 @@ function onText(m) {
     if (m.bg) { const b = $('#bgimg'); b.src = '/bg?' + Date.now(); b.hidden = false; }
     $('#log').replaceChildren();
     break;
-  case 'spec': S.spec = m.spec; S.values = m.values || {}; S.app = m.spec.id; $('#app').value = m.spec.id; P.busy = null; picker(); buildSettings(); renderHmi(); $('#version').textContent = m.spec.title + ' ' + m.spec.version; break;
+  case 'spec':
+    document.querySelectorAll('[data-lamp]').forEach(select => select.onchange());
+    S.spec = m.spec; S.values = m.values || {}; S.app = m.spec.id; $('#app').value = m.spec.id; P.busy = null; picker(); buildSettings(); renderHmi(); $('#version').textContent = m.spec.title + ' ' + m.spec.version; break;
   case 'settings': S.values = m.values; syncSettings(); break;
   case 'status': setStatus(m.s, m.text); break;
   case 'reset':

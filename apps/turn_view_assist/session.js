@@ -1,13 +1,15 @@
 'use strict';
 const { turnOf } = require('./indicators');
 const { Camera, mode, cameraState } = require('./camera');
+const { createMonitor } = require('./blindspot');
 const { Link } = require('./link');
 const { selectionOf } = require('./kit/car');
 const { watchPower } = require('./kit/condition');
 
 const ICAM = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 async function background({ app, signals, settings, onPanic, log }, link) {
-    if (!link) link = new Link(log, refresh);
+    if (!link) link = new Link(log, refresh, () => { if (settings.get('blindSpot')) refresh(); });
+    const blindSpot = createMonitor(signals, link, log);
     let primary, deniedSide = null;
     let xview = null, viewTask = Promise.resolve();
     let turn = null, since = 0, reverse, panic = false, power = true, stopped = false;
@@ -89,6 +91,8 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         camera.update(allowed, side, target, state, now, checked);
         watchSide(allowed && !camera.failed ? side : null);
         if (camera.output === '0') endHold();
+        blindSpot.select(settings.get('blindSpot') && camera.output !== '0' &&
+            link.status === 'visible' ? side : null);
         const cluster = camera.output[0] === 'C';
         status = !enabled ? 'Off' : !online ? 'Vehicle signal unavailable' : reverse ? 'Reverse gear' :
             deniedSide ? 'Cluster display unavailable' :
@@ -138,15 +142,16 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         clearInterval(timer);
         endHold();
         watchSide(null);
+        const closing = blindSpot.close();
         link.tick(false);
         await camera.shutdown();
         if (lifecycle) watches.push(lifecycle);
-        await Promise.all([viewTask, ...watches.map((sub) => sub.shutdown())]);
+        await Promise.all([closing, viewTask, ...watches.map((sub) => sub.shutdown())]);
         process.removeListener('SIGTERM', terminate);
     }
     function terminate() { stop().then(() => process.exit(0)); }
     app.on('shutdown', stop);
     process.once('SIGTERM', terminate);
-    return { snapshot: () => ({ turn, status }), stop };
+    return { snapshot: () => ({ turn, status, blindSpot: blindSpot.current }), stop };
 }
 module.exports = { background };

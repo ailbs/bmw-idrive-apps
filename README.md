@@ -20,6 +20,9 @@ Side cameras start off. While parked, switch on **Show side camera** and check e
 | Window position (centre screen only) | Top left or top right | Top left |
 | Trigger direction | Both sides, left only or right only | Both sides |
 | Delay after signal ends | Immediately or after 1, 2 or 3 seconds | Immediately |
+| Blind spot warning | On or off | Off |
+
+On vehicles with lane change warning and a compatible diagnostic interface, an amber edge light follows the mirror warning on the camera side. It can stay lit or flash. A missing light can also mean the signal is unavailable. Always check your mirrors.
 
 Tap anywhere on **Show side camera** to toggle the checkbox. Display, direction and delay choices open in place. The red highlight follows the iDrive controller. The filled circle marks the saved value. Press to confirm, or tilt left or tap outside to cancel.
 
@@ -54,6 +57,8 @@ Installation uses [MGU Store](https://github.com/robertnisipeanu/mgu-store). Onc
 Run `npm run simulator` from the project root and open the [local preview](http://127.0.0.1:8078). Try turn signals, window placement and delayed hiding with test patterns or local clips. See the [simulator guide](docs/development.md#interactive-simulator) for the English app and setup instructions.
 
 ## Acknowledgements
+
+Thanks to [mlurker HUD Signals](https://github.com/mlurker/bmw-idrive7-apps/tree/main/tools/mlurker-hud-signals) for documenting the mirror warning lamp signals and polling interval.
 
 Thanks to [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps/tree/410cd78f720b46b60399f57e25d50f0588dc4cda/kit/emu) for the head-unit emulator and browser renderer. Our development simulator extends them with turn and gear signals, camera responses and local video preview.
 

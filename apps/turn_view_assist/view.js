@@ -106,6 +106,12 @@ function settingsPane(cv, t, row, settings) {
             right: 'Only a right turn signal shows video.' }[settings.get('sides')], 204);
         line('Hazard lights cancel the view.', 278, true);
         break;
+    case 'blindSpot':
+        line('Show the mirror warning for the', 204);
+        line('side shown in the camera view.', 249);
+        line('Requires lane change warning.', 323, true);
+        line('Always check your mirrors.', 368, true);
+        break;
     case 'hideDelay':
         if (settings.get('hideDelay')) {
             line('When the signal ends, live video stays', 204);

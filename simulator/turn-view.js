@@ -12,9 +12,13 @@ async function attach(hu, impl, publish) {
     const turn = value => hu.feed('de.bmw.body.Light', 'StatusFunctionsIndicators', value);
     const gear = value => hu.feed('de.bmw.infrastructure.VehicleInformation', 'DataPowerTrain2',
         { statusGearSelectionDrive: value });
+    const diagnostic = require('./blindspot').install(hu);
+    const { geometry, centreGeometry } = require('../tools/turn-view-assist-service/warning');
     let side;
-    ctx.signals.call = async (proxy, method, args) => {
+    ctx.signals.call = async (proxy, method, args, timeout, whenIdle) => {
+        if (whenIdle && !whenIdle()) return 'BUSY';
         switch (method) {
+        case 'sendTasuRequest': return diagnostic(args);
         case 'clientAttach': return 11;
         case 'changeState':
             side = perspectives[args.desiredState.perspective];
@@ -30,11 +34,16 @@ async function attach(hu, impl, publish) {
 
     // HL/HR select a corner. The camera perspective supplies the side even during delayed hide.
     const route = new Route(cmd => ({
-        frame() {
-            if (this.visible) return;
+        frame(atlas, lamp, brightness) {
+            if (this.visible && lamp === this.lamp && brightness === this.brightness) return;
+            this.lamp = lamp;
+            this.brightness = brightness;
             this.visible = true;
             const box = cmd[0] === 'H' ? centreLayout(area, cmd === 'HL') : null;
-            publish({ t: 'tvaview', cmd, side, box });
+            const edge = !lamp ? null : box
+                ? centreGeometry(lamp === 'L')
+                : geometry(lamp === 'L', 480 / 408);
+            publish({ t: 'tvaview', cmd, side, box, edge, brightness });
         },
         close() { publish({ t: 'tvaview', cmd: '0' }); },
     }), Date.now);
@@ -48,7 +57,10 @@ async function attach(hu, impl, publish) {
     const link = {
         status: 'ready',
         tick(enabled) { this.send(enabled ? route.command : '0'); },
-        send(cmd) { this.status = route.select(cmd) === 'V' ? 'visible' : 'ready'; },
+        warning(code) { if (route.command !== '0') route.select(route.command, code); },
+        send(cmd) {
+            this.status = route.select(cmd, cmd === route.command ? route.lamp : '') === 'V' ? 'visible' : 'ready';
+        },
     };
     ctx.background = await impl.background(ctx, link);
     hu.simulate = value => {

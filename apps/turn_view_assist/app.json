@@ -8,14 +8,24 @@
       "description": "打转向灯时，仪表盘或中控屏自动显示同侧摄像头画面。需要原厂环视。功能尚在测试中，请先驻车核对左右画面。"
     }
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vendor": "ailbs",
   "license": "MIT",
   "loggingId": "OTVA",
   "mguHmi": ["ID7"],
   "autostart": true,
-  "requires": { "turn-view-assist-service": "0.1.0", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
+  "requires": { "turn-view-assist-service": "0.2.0", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
   "signals": {
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "read the mirror warning lamps",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": ["sendTasuRequest"],
+      "_broadcasts": ["sendTasuResponse"]
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "diagnostic sleep guard",
+      "VehicleCondition": "s", "vehicleConditionNoCrc": "s"
+    },
     "de.bmw.body.Light": { "StatusFunctionsIndicators": "s" },
     "de.bmw.infrastructure.VehicleInformation": { "DataPowerTrain2": "s" },
     "de.bmw.dass.XView3D": {
@@ -39,6 +49,7 @@
     { "key": "sides", "type": "choice", "label": "Trigger direction", "default": "both",
       "options": [["both", "Both sides"], ["left", "Left only"], ["right", "Right only"]] },
     { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 0,
-      "steps": [0, 1, 2, 3], "unit": "s", "labels": { "0": "Immediately" } }
+      "steps": [0, 1, 2, 3], "unit": "s", "labels": { "0": "Immediately" } },
+    { "key": "blindSpot", "type": "bool", "label": "Blind spot warning", "default": false }
   ]
 }

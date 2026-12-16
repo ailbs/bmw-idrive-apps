@@ -2,6 +2,7 @@
 const net = require('net');
 const { receive } = require('./frames');
 const screens = require('./screens');
+const { pulse } = require('./warning');
 
 class Route {
     constructor(open, now) {
@@ -27,7 +28,13 @@ class Route {
         this.screen = null;
         this.start = this.now();
     }
-    select(command) {
+    select(command, lamp = '') {
+        // Warning updates share the video lease but never restart a camera request.
+        const flashing = lamp && lamp[1] !== '1';
+        if (flashing && (this.command !== command || !this.lamp || this.lamp[0] !== lamp[0] || this.lamp[1] === '1')) {
+            this.lampSince = this.now();
+        }
+        this.lamp = lamp;
         if (command !== this.command) {
             this.hide();
             this.command = command;
@@ -46,7 +53,8 @@ class Route {
         if (request !== this.request || this.failed) return;
         if (!this.ready || this.command === '0' || now >= this.until || now - this.start < 120) return;
         if (!this.screen) this.screen = this.open(this.command);
-        this.screen.frame(atlas);
+        const brightness = !this.lamp ? 0 : this.lamp[1] === '1' ? 1 : pulse(now - this.lampSince);
+        this.screen.frame(atlas, brightness ? this.lamp[0] : '', brightness);
         this.last = now;
     }
     expire() {
@@ -62,10 +70,12 @@ function control(socket, route) {
         pending += bytes.toString('utf8');
         const commands = pending.split('\n');
         pending = commands.pop();
-        if (pending.length > 2) return socket.destroy();
+        if (pending.length > 4) return socket.destroy();
         for (const word of commands) {
-            if (!/^(0|[CH][LR])$/.test(word)) return socket.destroy();
-            socket.write(route.select(word));
+            const match = /^(0|[CH][LR])([LR][1-4])?$/.exec(word);
+            if (!match || (match[2] && (match[1] === '0' ||
+                (match[1][0] === 'C' && match[1][1] !== match[2][0])))) return socket.destroy();
+            socket.write(route.select(match[1], match[2]));
         }
     });
 }

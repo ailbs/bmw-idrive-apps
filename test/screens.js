@@ -248,7 +248,7 @@ module.exports = async function screenTest() {
             assert.strictEqual(display.sheetHead, false);
             assert.strictEqual(menu.focus, 0);
             assert.deepStrictEqual(menu.rows().map(row => row.kind),
-                ['toggle', 'dropdown', 'dropdown', 'dropdown', 'more', 'more', null]);
+                ['toggle', 'dropdown', 'dropdown', 'dropdown', 'toggle', 'more', 'more', null]);
             await tap(790, 156);
             assert.strictEqual(values.enabled, false);
             await tap(840, 156);
@@ -287,7 +287,7 @@ module.exports = async function screenTest() {
             }
             assert.strictEqual(settings.display('screen'), 'Centre screen');
             assert.strictEqual(menu.rows()[2].label, 'Window position');
-            assert.strictEqual(menu.rows()[7].label, 'Stop all');
+            assert.strictEqual(menu.rows()[8].label, 'Stop all');
             assert.strictEqual(values.centreCorner, 'topLeft');
             menu.move(1);
             display._paintSheet();
@@ -333,20 +333,30 @@ module.exports = async function screenTest() {
             assert.strictEqual(menu.picker.focus, 3);
             assert(display.sheetTargets.slice(0, -1).every(q => q.h >= 54 && q.x + q.w <= 870 && q.y >= 110 && q.y + q.h <= 512));
             await tap(100, 150);
-            menu.scroll(160);
+            menu.scroll(80);
             display._paintSheet();
             menu.release();
-            await tap(800, 236);
+            await tap(800, 176);
             assert.strictEqual(menu.picker.focus, 3);
             homeAndReturn();
             assert.strictEqual(menu.picker, null);
             assert.strictEqual(menu.rows()[menu.focus].key, 'hideDelay');
             assert.strictEqual(values.hideDelay, 3);
-            await tap(800, 236);
+            await tap(800, 176);
             assert.strictEqual(menu.picker.focus, 3);
             assert(display.sheetTargets.every(q => q.y >= 0 && q.y + q.h <= 520));
             await tap(100, 150);
             assert.strictEqual(values.enabled, true);
+            assert.strictEqual(values.blindSpot, false);
+            await tap(800, 256);
+            assert.strictEqual(values.blindSpot, true);
+            snap('-blindspot');
+            assert(description().includes(tag === 'en' ? 'mirror warning' : '后视镜'));
+            await tap(800, 256);
+            assert.strictEqual(values.blindSpot, false);
+            menu.scroll(160);
+            display._paintSheet();
+            menu.release();
             await tap(850, 476);
             assert.strictEqual(panic.on, false);
             const positions = display.sheetTargets.map(q => q.y);
@@ -359,7 +369,7 @@ module.exports = async function screenTest() {
             assert.strictEqual(panic.on, true);
             for (const [by, name] of [[spec.id, title], ['external_app', i18n.t('Another app')]]) {
                 panic.by = by;
-                const texts = [menu.rows()[6].value, description()];
+                const texts = [menu.rows()[7].value, description()];
                 banner({ roundRect() {}, text(s) { texts.push(s); } }, t, { by });
                 for (const text of texts.slice(0, 3)) {
                     assert(text.includes(name), text);
@@ -420,7 +430,7 @@ module.exports = async function screenTest() {
             await tap(overviewTab.x + 20, overviewTab.y + 20);
             assert.strictEqual(display.tabInfo.sel, 0);
             assert(display.openSheet(menu));
-            menu.scroll(-160);
+            menu.scroll(-320);
             display._paintSheet();
             menu.release();
             await tap(790, 236);

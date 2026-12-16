@@ -659,6 +659,10 @@ def build(app_id, language='en', preview_only=False):
         elif f.endswith(('.wasm', '.wad')) or f in ('LICENSE', 'NOTICE'):
             # files the app reads as they are (doom: the game as WebAssembly, its data, its licences)
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
+        elif os.path.isdir(os.path.join(adir, f)) and os.path.isfile(os.path.join(adir, f, 'index.js')):
+            # JavaScript modules have a Node entry point. Data-only directories stay packed.
+            shutil.copytree(os.path.join(adir, f), os.path.join(src, 'javascript', f),
+                            ignore=shutil.ignore_patterns('.*', 'node_modules', '__pycache__'))
         elif os.path.isdir(os.path.join(adir, f)):
             # data folders go along as one compressed file, read with kit/runtime/pack.js
             # (e.g. dtc_scanner/dtc_db, the fault text database -> dtc_db.pack)

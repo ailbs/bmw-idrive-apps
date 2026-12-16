@@ -27,6 +27,8 @@ The pre-rendered font atlases come from the iDrive 7 App Kit.
 
 [IterioDev/car-apps](https://github.com/IterioDev/car-apps) (Drive Recorder) and the [amn-sideview-cam notes](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) informed the camera integration. IterioDev’s [Turn View 1.7.3](https://github.com/IterioDev/car-apps/tree/main/apps/iteriodev_turnview) and [companion tool 0.11.1](https://github.com/IterioDev/car-apps/tree/main/tools/iteriodev-turnview) informed secondary camera state checks, map sizing and video capacity feedback. Turn View Assist does not bundle their code or binaries. Ambient Config in idrive7-apps informed the indicator mapping. These references are acknowledged separately from bundled components.
 
+[mlurker HUD Signals](https://github.com/mlurker/bmw-idrive7-apps/tree/main/tools/mlurker-hud-signals) documents the BDC mirror lamp values and 300 ms polling interval. Turn View Assist implements the reader, monitoring and overlay independently. No mlurker source or binaries are bundled.
+
 ## Development-only simulator
 
 The [simulator](simulator/) adapts [idrive7-apps at 410cd78](https://github.com/cauliflowermossgrape/idrive7-apps/tree/410cd78f720b46b60399f57e25d50f0588dc4cda/kit). Its Node host, head-unit stub and browser controls derive from `kit/tools/emu.js`, `kit/tools/hu-stub.js` and `kit/emu/web/` under the [upstream MIT license](simulator/LICENSE). Turn View Assist adds isolated preview builds, vehicle and camera simulation, display routing, test patterns and local clip playback.

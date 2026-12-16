@@ -42,7 +42,50 @@ function pattern(time, left) {
   brush.fillText('模拟画面   ' + (time / 1000).toFixed(1) + ' s', 544, 294);
 }
 
+const glow = document.createElement('canvas');
+glow.height = feed.height;
+function drawEdge({ x, left, width, columns, rows, core, rim, profile }, brightness) {
+  const kind = profile ? 'centre' : 'cluster';
+  if (glow.width !== width || glow.dataset.kind !== kind) {
+    glow.dataset.kind = kind;
+    glow.width = width;
+    const ctx = glow.getContext('2d');
+    const mask = ctx.createImageData(width, glow.height);
+    for (let y = 0; y < glow.height; y++) {
+      const offset = profile && Math.min(y >> 1, (glow.height - 1 - y) >> 1, profile.length / width - 1) * width;
+      for (let d = 0; d < width; d++) {
+        const i = (y * width + d) * 4;
+        mask.data[i] = 255;
+        if (profile) {
+          const index = offset + (d & ~1);
+          mask.data[i + 1] = profile[index + 1];
+          mask.data[i + 2] = 3;
+          mask.data[i + 3] = profile[index];
+          continue;
+        }
+        mask.data[i + 1] = 204;
+        mask.data[i + 3] = d < core
+          ? rim[(y >> 1) * (core / 2) + (d >> 1)]
+          : columns[d >> 1] * rows[y >> 1] / 255;
+      }
+    }
+    ctx.putImageData(mask, 0, 0);
+  }
+  brush.save();
+  brush.globalAlpha = brightness;
+  brush.translate(x, 0);
+  if (!left) brush.scale(-1, 1);
+  brush.drawImage(glow, 0, 0);
+  brush.restore();
+}
+
 export function showTva(view) {
+  // A flash edge must not restart local video playback.
+  if (showing && view.cmd !== '0' && showing.cmd === view.cmd && showing.side === view.side && showing !== view) {
+    showing.edge = view.edge;
+    showing.brightness = view.brightness;
+    return;
+  }
   cancelAnimationFrame(animation);
   for (const clip of Object.values(clips)) clip.pause();
   feed.remove();
@@ -58,6 +101,7 @@ export function showTva(view) {
   feed.removeAttribute('style');
   if (box) {
     Object.assign(feed.style, {
+      borderRadius: box.radius / box.w * 100 + '% / ' + box.radius / box.h * 100 + '%',
       left: box.x / 1920 * 100 + '%', top: box.y / 720 * 100 + '%',
       width: box.w / 1920 * 100 + '%', height: box.h / 720 * 100 + '%',
     });
@@ -77,6 +121,7 @@ export function showTva(view) {
     } else {
       pattern(time, side === 'left');
     }
+    if (view.edge) drawEdge(view.edge, view.brightness);
     animation = requestAnimationFrame(paint);
   }
   animation = requestAnimationFrame(paint);

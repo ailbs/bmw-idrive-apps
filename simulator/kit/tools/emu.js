@@ -546,6 +546,11 @@ function onPage(ws, m) {
         break;
     case 'click': toChild({ t: 'click', id: String(m.id) }); break;
     case 'set': toChild({ t: 'set', k: String(m.k), v: m.v }); break;
+    case 'lamp':
+        if (['left', 'right'].includes(m.side) && [0, 1, 2, 3, 4, 13, 255].includes(m.value)) {
+            toChild({ t: 'lamp', side: m.side, value: m.value });
+        }
+        break;
     case 'turn':
         if (['0', '6', '7', '8', 'R'].includes(m.value)) toChild({ t: 'turn', value: m.value });
         break;

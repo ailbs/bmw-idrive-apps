@@ -183,7 +183,8 @@ function linkTest() {
     const { Link } = require(path.join(appRoot, 'link'));
     const socket = new EventEmitter();
     socket.setTimeout = () => {};
-    socket.write = () => {};
+    const writes = [];
+    socket.write = line => writes.push(line);
     const createConnection = net.createConnection;
     let unavailable = 0;
     const link = new Link(console, () => { unavailable++; });
@@ -223,6 +224,12 @@ function linkTest() {
         assert.strictEqual(link.status, 'ready');
         socket.emit('close');
         assert.strictEqual(link.status, 'offline');
+        link.send('HL');
+        link.socket = socket;
+        link.warning('R1');
+        link.send('HL');
+        link.send('CL');
+        assert.deepStrictEqual(writes.slice(-3), ['HLR1\n', 'HLR1\n', 'CL\n']);
     } finally {
         net.createConnection = createConnection;
     }
@@ -480,10 +487,10 @@ async function pendingReaderTest() {
 
 function frameTest() {
     const area = { x: 108, y: 82, w: 1790, h: 638 };
-    assert.deepStrictEqual(centreLayout(area, true), { x: 132, y: 106, w: 787, h: 295 });
-    assert.deepStrictEqual(centreLayout(area, false), { x: 1087, y: 106, w: 787, h: 295 });
+    assert.deepStrictEqual(centreLayout(area, true), { x: 132, y: 106, w: 787, h: 295, radius: 295 / 12 });
+    assert.deepStrictEqual(centreLayout(area, false), { x: 1087, y: 106, w: 787, h: 295, radius: 295 / 12 });
     const short = centreLayout({ x: 0, y: 0, w: 1920, h: 288 }, true);
-    assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240 });
+    assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240, radius: 20 });
     let now = 0;
     const sent = [], events = [];
     const route = new Route((command) => ({
@@ -657,6 +664,8 @@ function packaging() {
     linkTest();
     await sessionTest();
     await pendingReaderTest();
+    await require('./blindspot')(appRoot);
+    await require('./diagnostic-timing')(appRoot);
     await require('./lifecycle')(appRoot);
     await delayTest();
     frameTest();

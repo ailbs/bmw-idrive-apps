@@ -24,6 +24,9 @@
 const EventEmitter = require('events');
 const { watchCondition, isParked, watchPower } = require('./condition');
 const PARKED_GRACE_MS = 60000;
+const nowMs = () => process.uptime() * 1000;
+// Use the Kit's existing ECU pending window for a reply without a request ID.
+const ECU_WINDOW_MS = 10000;
 
 const IFACE = 'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu';
 const INSTANCE = 'SystemFunctionsInternalTasuInst1';
@@ -55,6 +58,8 @@ class Diag extends EventEmitter {
         this.busyMs = 1000;           // pause before a retry when the transport is busy (x 1, 2, 3, 4)
         this.busyLog = true;          // log each busy verdict (false: only count them in .busy)
         this.busy = 0;
+        this.samplePending = false;
+        this.drain = null;
         this.parkedSince = 0;         // when the car said the customer is not in it (0: not, or not said)
         this.offSince = 0;            // when the head unit said nobody is using it (0: in use, or not said)
         this.parkedHeld = 0;          // requests not sent for either
@@ -80,14 +85,14 @@ class Diag extends EventEmitter {
     }
 
     async init() {
-        watchCondition(this.signals, this.log, (n) => {
+        this.condition = watchCondition(this.signals, this.log, (n) => {
             if (this.carState === undefined) this.log.info('diagnostics: sleep guard: the car\'s state ' + n);
             this.carState = n;
             const p = isParked(n);
             if (p && !this.parkedSince) this.parkedSince = Date.now();
             else if (!p && this.parkedSince) { this.parkedSince = 0; if (!this.offSince) this._awake('the car is in use again'); }
         }, { strict: true });
-        watchPower(this.signals, this.log, (on, raw) => {
+        this.power = watchPower(this.signals, this.log, (on, raw) => {
             if (!this.powerSeen) { this.powerSeen = true; this.log.info('diagnostics: sleep guard: the head unit ' + raw); }
             if (!on && !this.offSince) this.offSince = Date.now();
             else if (on && this.offSince) { this.offSince = 0; if (!this.parkedSince) this._awake('the head unit is on again (' + raw + ')'); }
@@ -104,13 +109,29 @@ class Diag extends EventEmitter {
         return this;
     }
 
+    async close() {
+        this.available = false;
+        this.emit('closing');
+        this.drain = null;
+        const subscriptions = await Promise.all([this.condition, this.power]);
+        await Promise.all(subscriptions.concat(this.p).map(p => p && p.shutdown && p.shutdown()));
+    }
+
     _onResponse(v) {
         const err = v && v.errorCode;
         if (err !== undefined && err !== 'NO_ERROR' && err !== 0) { this.emit('tasError', String(err)); return; }
         const b = toBytes(v && (v.udsResponse !== undefined ? v.udsResponse : v));
         if (b.length >= 5 && b[2] === 0x7F) { this.emit('tasReject', b[4]); return; }
         if (b.length < 10) { this.log.warn('short TASU frame ' + b.map((x) => hex(x)).join('')); return; }
-        this.emit('frame', { ecu: b[6], uds: b.slice(9) });
+        const ecu = b[6], uds = b.slice(9);
+        // Late broadcasts carry no sequence number. Consume the old positive
+        // reply before allowing another sample. A negative reply has no DID.
+        if (this.drain && nowMs() >= this.drain.until) this.drain = null;
+        if (this.drain && this.drain.target === ecu && uds[0] !== 0x7F && this.drain.accept(uds)) {
+            this.drain = null;
+            return;
+        }
+        this.emit('frame', { ecu, uds });
     }
 
     /**
@@ -130,8 +151,9 @@ class Diag extends EventEmitter {
             const r = await this.signals.call(this.p, 'sendTasuRequest', {
                 sourceAddress: TESTER, targetAddress: target, serviceID: sid, subroutineID: 0,
                 udsDataLength: d.length, udsData: Buffer.from(d), deadlockTime: 0,
-            }, callTimeoutMs);
+            }, callTimeoutMs, opts && opts.whenIdle);
             const v = r && typeof r === 'object' ? (r.TasuErrorEnum || Object.keys(r).map((k) => r[k]).find((x) => typeof x === 'string')) : r;
+            if (opts && opts.whenIdle && /TEMPORARILY_NOT_ACCEPTED|BUSY/i.test(v)) return 'SKIPPED';
             const verdict = v === undefined ? 'NO_ERROR' : String(v);
             if (!/TEMPORARILY_NOT_ACCEPTED|BUSY/i.test(verdict) || attempt >= maxRetries) return verdict;
             this.busy++;
@@ -186,32 +208,101 @@ class Diag extends EventEmitter {
      */
     async physical(target, sid, data, timeoutMs, accept, opts) {
         if (this.parked() && this._held()) return null;
-        let t, hardTimer, onFrame, finish, done = false;
-        const got = new Promise((resolve) => {
-            finish = (v) => {
+        const sample = opts && opts.whenIdle;
+        if (sample && (this.samplePending || (this.drain && nowMs() < this.drain.until))) return null;
+        if (sample) {
+            this.drain = null;
+            this.samplePending = true;
+        }
+        const limit = opts && opts.hardTimeoutMs;
+        const deadline = limit ? nowMs() + limit : Infinity;
+        return new Promise((resolve, reject) => {
+            let timer, hardTimer, done = false, accepted = false, early;
+            let dispatched = !sample, sending = true;
+            const finish = (value, error) => {
                 if (done) return;
                 done = true;
-                clearTimeout(t); clearTimeout(hardTimer);
-                this.removeListener('frame', onFrame); resolve(v);
+                clearTimeout(timer);
+                clearTimeout(hardTimer);
+                this.removeListener('frame', onFrame);
+                this.removeListener('closing', cancel);
+                if (sample) {
+                    if (!sending) this.samplePending = false;
+                    this.removeListener('tasReject', invalid);
+                    this.removeListener('tasError', invalid);
+                }
+                if (error) reject(error);
+                else resolve(value);
             };
-            onFrame = (f) => {
-                if (f.ecu !== target) return;
-                if (f.uds[0] === 0x7F && f.uds[2] === 0x78) {      // response pending: never the reply itself
-                    if (f.uds[1] !== sid) return;                       // another request's (another app's) 78
-                    if (opts && opts.onPending) opts.onPending();        // (the caller counts them: a log can say it)
-                    clearTimeout(t);
-                    t = setTimeout(() => finish(null), opts && opts.pendingTimeoutMs || 10000);
+            const cancel = () => finish(null);
+            const isolate = () => {
+                if (sample && dispatched && !early) {
+                    this.drain = { target, accept: accept || replyTo(sid, data), until: nowMs() + ECU_WINDOW_MS };
+                }
+            };
+            const expire = () => {
+                if (done) return;
+                isolate();
+                cancel();
+            };
+            // Transport errors carry no DID. Invalidate a dispatched sample
+            // without attributing an unrelated broadcast to a queued call.
+            const invalid = () => { if (dispatched) expire(); };
+            const onFrame = f => {
+                if (!dispatched || f.ecu !== target || early) return;
+                if (f.uds[0] === 0x7F && f.uds[2] === 0x78) {
+                    if (f.uds[1] !== sid) return;
+                    if (opts && opts.onPending) opts.onPending();
+                    clearTimeout(timer);
+                    timer = setTimeout(expire, opts && opts.pendingTimeoutMs || ECU_WINDOW_MS);
                     return;
                 }
                 if (accept && !accept(f.uds)) return;
-                finish(f.uds);
+                if (nowMs() >= deadline) return cancel();
+                // Broadcasts may precede the method verdict. Never publish one
+                // until the transport has actually accepted this request.
+                if (accepted) finish(f.uds);
+                else early = f.uds;
             };
             this.on('frame', onFrame);
-            if (opts && opts.hardTimeoutMs) hardTimer = setTimeout(() => finish(null), opts.hardTimeoutMs);
+            this.on('closing', cancel);
+            if (limit) hardTimer = setTimeout(expire, limit);
+            if (sample) {
+                this.on('tasReject', invalid);
+                this.on('tasError', invalid);
+                opts = { ...opts, whenIdle: () => {
+                    dispatched = !done && nowMs() < deadline && sample();
+                    return dispatched;
+                } };
+            }
+            // The deadline owns the result even when the native method is slow.
+            // Its outstanding send retains the slot until the SDK settles.
+            const send = async () => {
+                let verdict;
+                try {
+                    verdict = await this.send(target, sid, data, opts);
+                } catch (error) {
+                    // The SDK may fail after dispatch. Unlike a negative verdict,
+                    // this does not establish that the ECU never saw the request.
+                    if (!done) isolate();
+                    throw error;
+                } finally {
+                    sending = false;
+                    if (done && sample) this.samplePending = false;
+                }
+                if (verdict === 'SKIPPED') {
+                    if (sample) this.drain = null;
+                    return cancel();
+                }
+                if (done) return;
+                this._check(verdict);
+                if (nowMs() >= deadline) return expire();
+                accepted = true;
+                if (early) finish(early);
+                else if (!timer) timer = setTimeout(expire, timeoutMs || 4000);
+            };
+            send().catch(error => finish(null, error));
         });
-        try { this._check(await this.send(target, sid, data, opts)); } catch (e) { finish(null); throw e; }
-        if (!done && !t) t = setTimeout(() => finish(null), timeoutMs || 4000); // from when the transport took it
-        return got;
     }
 }
 

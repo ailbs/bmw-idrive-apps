@@ -147,8 +147,13 @@ async function proxy(iface, instance) {
 }
 
 /** Call a method on a proxy from proxy(); params = the method's argument struct. */
-function call(p, method, params, timeoutMs) {
-    return nativeTick(() => p.callMethod(method, params || {}, timeoutMs || 5000), true);
+function call(p, method, params, timeoutMs, whenIdle) {
+    // Optional sampling must not queue behind camera control or outlive its owner.
+    if (whenIdle && (running || lanes[0].length || lanes[1].length)) return Promise.resolve('BUSY');
+    return nativeTick(() => {
+        if (whenIdle && (!whenIdle() || lanes[0].length)) return 'BUSY';
+        return p.callMethod(method, params || {}, timeoutMs || 5000);
+    }, true);
 }
 
 /**
