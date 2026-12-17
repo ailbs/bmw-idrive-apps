@@ -1,7 +1,7 @@
 {
   "id": "turn-view-assist-service",
   "kind": "tool",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "title": "Turn View Assist Video Service",
   "description": "Routes the side camera to the cluster or centre display.",
   "mguHmi": ["ID7"],

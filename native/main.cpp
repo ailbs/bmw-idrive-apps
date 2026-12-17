@@ -39,12 +39,30 @@ int run(int fd, const char *bus, const char *device) {
     }
     int32_t request = 0;
     bool connected = true;
+    using Clock = woc::PacketQueue;
+    int64_t started = 0, publishAfter = 0, arrived = 0;
+    bool firstPacket = false, firstFrame = false;
+    int64_t outputsAfterGuard = 0;
+    bool earlySequence = false, missingTimestamp = false;
     Stream stream(device, [&](const woc::VideoFrame &f) {
         if (!connected || f.corrupted || !f.atlas || f.atlas->size() != 1088 * 408 * 3 / 2) return;
+        if (!firstFrame) {
+            firstFrame = true;
+            std::fprintf(stderr, "First decoded frame request=%d elapsed_ms=%lld\n", request,
+                         (long long)((Clock::now_us() - started) / 1000));
+        }
+        // Decode continuously, but never forward a frame during preparation.
+        const bool early = !publishAfter || arrived < publishAfter;
+        if ((early || earlySequence) && f.held < 0) missingTimestamp = true;
+        if (missingTimestamp || early) return;
+        // A delayed decoder can return a pre-authorization surface on a new input.
+        // When MSDK supplies timestamps, count only output since the guard ended.
+        ++outputsAfterGuard;
+        if (f.held >= outputsAfterGuard) return;
         connected = send_all(fd, &request, sizeof request) && send_all(fd, f.atlas->data(), f.atlas->size());
     });
     // Both endpoints are on the same little-endian x86-64 host.
-    if (!send_all(fd, "SC01", 4)) return 1;
+    if (!send_all(fd, "SC02", 4)) return 1;
     woc::PacketQueue::Packet packet;
     int32_t next = 0;
     size_t used = 0;
@@ -56,19 +74,53 @@ int run(int fd, const char *bus, const char *device) {
             used += n;
             if (used < sizeof next) continue;
             used = 0;
+            if (next == INT32_MIN) return 1;
+            if (next > 0 && next == request) {
+                // Promote without resetting the RTP assembler or decoder references.
+                outputsAfterGuard = 0;
+                publishAfter = Clock::now_us() + 120000;
+                continue;
+            }
             capture.store(0);
-            request = next;
+            request = next < 0 ? -next : next;
+            outputsAfterGuard = 0;
+            started = Clock::now_us();
+            publishAfter = next > 0 ? started + 120000 : 0;
+            firstPacket = firstFrame = false;
+            earlySequence = missingTimestamp = false;
             if (!stream.select(request, &error)) {
                 std::fprintf(stderr, "%s\n", error.c_str());
                 return 1;
             }
             capture.store(request);
+            // Negative words are header-only acknowledgements, sent after init.
+            if (next < 0 && !send_all(fd, &next, sizeof next)) return 1;
             continue;
         }
-        if (queue.pop(&packet, 10) && !stream.push(packet, &error)) {
+        if (!queue.pop(&packet, 10) || packet.source != request) continue;
+        arrived = packet.arrived_us;
+        if (!firstPacket) {
+            firstPacket = true;
+            std::fprintf(stderr, "First video packet request=%d elapsed_ms=%lld\n", request,
+                         (long long)((arrived - started) / 1000));
+        }
+        const bool early = !publishAfter || arrived < publishAfter;
+        if (!early && missingTimestamp) {
+            // Reset outside the frame callback. Only packets received after the
+            // guard can enter the new decoder, even if they were queued earlier.
+            std::fprintf(stderr, "Waiting for fresh sequence request=%d (no frame timestamp)\n", request);
+            if (!stream.select(request, &error)) {
+                std::fprintf(stderr, "%s\n", error.c_str());
+                return 1;
+            }
+            earlySequence = missingTimestamp = false;
+            outputsAfterGuard = 0;
+        }
+        if (!stream.push(packet, &error)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }
+        if (early) earlySequence = stream.hasSequenceHeader();
     }
     return stopped ? 0 : 1;
 }

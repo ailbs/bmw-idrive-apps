@@ -15,6 +15,8 @@ test: $(OUT)/decoder_test $(OUT)/stream_test $(OUT)/host-decoder
 	$(OUT)/decoder_test
 	$(OUT)/stream_test
 	node test/bridge.js
+	TEST_DELAYED=1 node test/bridge.js
+	TEST_DELAYED=1 TEST_NO_TIMESTAMP=1 node test/bridge.js
 
 $(OUT)/host-decoder: main.cpp upstream/src/avb_source.cpp test/fake_avb.cpp $(FAKE) $(CORE) $(RTP) $(HEADERS) | $(OUT)
 	$(CXX) $(FLAGS) $(filter %.cpp,$^) -pthread -o $@

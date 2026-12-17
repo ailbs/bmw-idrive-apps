@@ -17,7 +17,17 @@ class Route {
     get failed() { return this.screen && this.screen.problem === 'unavailable'; }
     connect(send) {
         this.send = send;
-        if (this.command !== '0' && !this.failed) send(this.request);
+        if (this.command !== '0' && !this.failed) send(this.command[0] === 'P' ? -this.request : this.request);
+    }
+    prepared(request) {
+        if (this.command[0] !== 'P' || request !== this.request || this.now() >= this.until) return;
+        this.armed = true;
+        this.finishPrepare('P');
+    }
+    finishPrepare(code) {
+        const reply = this.prepareReply;
+        this.prepareReply = null;
+        if (reply) reply(code);
     }
     disconnect() {
         this.send = null;
@@ -29,6 +39,8 @@ class Route {
         this.start = this.now();
     }
     select(command, lamp = '') {
+        // Preserve one ordered response per command, even on early cancellation.
+        this.finishPrepare(this.ready ? 'R' : 'W');
         // Warning updates share the video lease but never restart a camera request.
         const flashing = lamp && lamp[1] !== '1';
         if (flashing && (this.command !== command || !this.lamp || this.lamp[0] !== lamp[0] || this.lamp[1] === '1')) {
@@ -37,20 +49,24 @@ class Route {
         this.lamp = lamp;
         if (command !== this.command) {
             this.hide();
+            const promote = this.armed && this.now() < this.until &&
+                (command[0] === 'H' || (command[0] === 'C' && command[1] === this.command[1]));
+            this.armed = false;
             this.command = command;
-            if (command !== '0') this.request = (this.request % 0x7fffffff) + 1;
-            if (this.ready) this.send(command === '0' ? 0 : this.request);
+            if (command !== '0' && !promote) this.request = (this.request % 0x7fffffff) + 1;
+            if (this.ready) this.send(command === '0' ? 0 : command[0] === 'P' ? -this.request : this.request);
         }
         this.until = this.now() + 700;
         if (this.failed) return 'E';
         if (!this.ready) return 'W';
+        if (command[0] === 'P') return this.armed ? 'P' : 'R';
         if (!this.screen) return 'R';
         if (this.screen.problem === 'full') return 'B';
         return this.screen.visible ? 'V' : 'R';
     }
     frame(request, atlas) {
         const now = this.now();
-        if (request !== this.request || this.failed) return;
+        if (this.command[0] === 'P' || request !== this.request || this.failed) return;
         if (!this.ready || this.command === '0' || now >= this.until || now - this.start < 120) return;
         if (!this.screen) this.screen = this.open(this.command);
         const brightness = !this.lamp ? 0 : this.lamp[1] === '1' ? 1 : pulse(now - this.lampSince);
@@ -72,10 +88,13 @@ function control(socket, route) {
         pending = commands.pop();
         if (pending.length > 4) return socket.destroy();
         for (const word of commands) {
-            const match = /^(0|[CH][LR])([LR][1-4])?$/.exec(word);
-            if (!match || (match[2] && (match[1] === '0' ||
+            const match = /^(0|[PCH][LR])([LR][1-4])?$/.exec(word);
+            if (!match || (match[2] && (match[1] === '0' || match[1][0] === 'P' ||
                 (match[1][0] === 'C' && match[1][1] !== match[2][0])))) return socket.destroy();
-            socket.write(route.select(match[1], match[2]));
+            const code = route.select(match[1], match[2]);
+            // Report native readiness immediately, without an extra 200 ms heartbeat.
+            if (match[1][0] === 'P' && code === 'R') route.prepareReply = value => socket.write(value);
+            else socket.write(code);
         }
     });
 }
@@ -92,6 +111,7 @@ function serve() {
         clearTimeout(idle);
         socket.on('error', (e) => console.warn('Control', e.message));
         socket.on('close', () => {
+            route.prepareReply = null;
             route.select('0');
             owner = null;
             idle = setTimeout(() => process.exit(0), 3000);

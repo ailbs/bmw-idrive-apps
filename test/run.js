@@ -29,7 +29,7 @@ async function cameraTest() {
     assert.deepStrictEqual(cameraState(idle, active(4)), active(4));
     const calls = [], commands = [];
     const camera = new Camera(async (name, args) => { calls.push([name, args]); return { cookie: 42 }; },
-        (cmd) => commands.push(cmd), console);
+        (cmd) => commands.push(cmd), console, () => true);
     async function step(side, state, screen = 'cluster', time = 10) {
         camera.update(true, side, screen, state, time);
         await camera.pending;
@@ -55,7 +55,7 @@ async function cameraTest() {
     await step(null, idle);
     await step('left', idle);
     await step('left', active(4));
-    assert.strictEqual(commands.length, 5);
+    assert.deepStrictEqual(commands.slice(5), ['0']); // Cancel preparation on the wrong side.
     assert.strictEqual(camera.output, '0');
     await step(null, idle);
     await step('left', idle);
@@ -65,7 +65,7 @@ async function cameraTest() {
 
     let resolve;
     const race = new Camera((method) => method === 'clientAttach' ? new Promise((r) => { resolve = r; }) :
-        Promise.resolve(calls.push(method)), assert.fail, console);
+        Promise.resolve(calls.push(method)), assert.fail, console, assert.fail);
     race.update(true, 'left', 'cluster', idle, 0);
     race.update(false, null, 'cluster', idle, 1);
     resolve(0);
@@ -84,7 +84,7 @@ async function switchTest(target) {
             if (method === 'clientDetach') return new Promise(resolve => { release = resolve; });
             if (method === 'changeState') requests.push(args.desiredState.perspective);
             return 42;
-        }, c => commands.push(c), console);
+        }, c => commands.push(c), console, () => true);
         const update = (side, state) => camera.update(true, side, target, state, 100);
         update(null, idle);
         await camera.pending;
@@ -115,7 +115,7 @@ async function delayTest() {
     const app = new EventEmitter(), callbacks = {}, commands = [];
     const config = { enabled: true, screen: 'cluster', centreCorner: 'topLeft', sides: 'left', hideDelay: 1 };
     let change, panic;
-    const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
+    const link = { prepare: () => true, status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const session = await background({
         app, log: console, onPanic(fn) { panic = fn; },
         settings: { get: k => config[k], onChange(fn) { change = fn; } },
@@ -192,6 +192,14 @@ function linkTest() {
         net.createConnection = () => socket;
         link.tick(true, 1);
         socket.emit('connect');
+        assert(!link.prepare('left'));
+        assert(!link.prepare('right'));
+        socket.emit('data', Buffer.from('RP')); // old left preparation
+        assert(!link.prepare('right'));
+        socket.emit('data', Buffer.from('P'));
+        assert(link.prepare('right'));
+        link.send('0');
+        assert(!link.prepared);
         link.send('CL');
         socket.emit('data', Buffer.from('RB'));
         assert.strictEqual(link.status, 'clusterFull');
@@ -222,7 +230,11 @@ function linkTest() {
         link.send('HL');
         socket.emit('data', Buffer.from('VV'));
         assert.strictEqual(link.status, 'ready');
+        assert(!link.prepare('left'));
+        socket.emit('data', Buffer.from('RW'));
+        assert.strictEqual(unavailable, 2, 'preparation loss must notify the session immediately');
         socket.emit('close');
+        assert.strictEqual(unavailable, 3);
         assert.strictEqual(link.status, 'offline');
         link.send('HL');
         link.socket = socket;
@@ -239,7 +251,7 @@ async function sessionTest() {
     const app = new EventEmitter(), callbacks = {}, calls = [], commands = [];
     const config = { enabled: false, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 0 };
     let change, panic, shutdowns = 0, xview, opened = 0, closed = 0;
-    const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
+    const link = { prepare: () => true, status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const ctx = {
         app, log: console, onPanic(fn) { panic = fn; },
         settings: { get: (k) => config[k], onChange(fn) { change = fn; } },
@@ -445,6 +457,10 @@ async function pendingReaderTest() {
         await wait(5);
         events.currentState(idle);
         await wait(5);
+        assert.strictEqual(writes.pop(), 'PL');
+        assert(!calls.includes('changeState'));
+        reply('P');
+        await wait(5);
         assert.strictEqual(calls[calls.length - 1], 'changeState');
         events.currentState(active(3));
         assert.strictEqual(writes.pop(), 'CL');
@@ -467,6 +483,9 @@ async function pendingReaderTest() {
         const next = await start();
         next.sample(idle);
         next.resolve(available());
+        await wait(5);
+        assert.strictEqual(writes.pop(), 'PL');
+        reply('P');
         await wait(5);
         events.currentState(active(3));
         assert.strictEqual(writes.pop(), 'CL');
@@ -504,7 +523,7 @@ function frameTest() {
     receive(socket, route);
     data(Buffer.from('SC'));
     assert(!route.ready);
-    data(Buffer.from('01'));
+    data(Buffer.from('02'));
     assert(route.ready);
     const ctl = new EventEmitter();
     ctl.setTimeout = socket.setTimeout;
@@ -552,6 +571,29 @@ function frameTest() {
     assert.strictEqual(route.command, '0');
     assert(!route.ready);
     assert.strictEqual(events.pop(), 'closed');
+    // A fragmented ready reply must belong to the current preparation.
+    route.connect(id => {
+        const buffer = Buffer.alloc(4);
+        buffer.writeInt32LE(id);
+        events.push(buffer);
+    });
+    ctl.emit('data', 'PL\n');
+    const leftAck = events.pop();
+    assert(leftAck.readInt32LE(0) < 0);
+    ctl.emit('data', 'PR\n');
+    const rightAck = events.pop();
+    assert.strictEqual(events.pop(), 'R');
+    data(Buffer.concat([leftAck, rightAck.slice(0, 2)]));
+    assert(!route.armed);
+    data(rightAck.slice(2));
+    assert.strictEqual(events.pop(), 'P');
+    now += 200;
+    route.frame(route.request, msg);
+    assert.strictEqual(route.screen, null);
+    ctl.emit('data', 'HL\n');
+    assert.strictEqual(events.pop(), 'R');
+    assert.strictEqual(events.pop().readInt32LE(0), -rightAck.readInt32LE(0));
+    ctl.emit('data', '0\n');
     const bad = new EventEmitter();
     bad.destroy = socket.destroy;
     receive(bad, route);

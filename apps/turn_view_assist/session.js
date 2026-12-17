@@ -12,7 +12,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
     if (!link) link = new Link(log, refresh, refresh);
     const blindSpot = createMonitor(signals, link, log);
     let primary, primaryAt = 0, deniedSide = null, waitingForLight = false;
-    let video = null, timedOutSide = null;
+    let video = null, blockedSide = null;
     let xview = null, viewTask = Promise.resolve();
     let turn = null, since = 0, reverse, panic = false, power = true, stopped = false;
     const watches = [];
@@ -26,7 +26,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             return valid();
         });
         return signals.call(icam.proxy, method, args, 2500, undefined, canDispatch);
-    }, command => link.send(command), log);
+    }, command => link.send(command), log, side => link.prepare(side));
     let status = 'Off', hold = null;
     // Keep the auxiliary reader only for this request. Invalidate its callbacks
     // immediately, even when watch() is still starting up during a side switch.
@@ -62,7 +62,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         if (stopped) return;
         waitingForLight = false;
         const next = turnOf(v);
-        if (next !== timedOutSide) timedOutSide = null;
+        if (next !== blockedSide) blockedSide = null;
         if (next !== turn) {
             endHold();
             const seconds = settings.get('hideDelay');
@@ -106,13 +106,23 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             // Capacity refusal means frames are arriving. Allow the renderer's five-second retry.
             if (link.status === 'clusterFull') video.deadline = now + VIDEO_TIMEOUT_MS;
             else if (video.deadline !== null && now >= video.deadline) {
-                timedOutSide = side;
+                blockedSide = side;
                 video = null;
                 log.warn('No video confirmation within ' + VIDEO_TIMEOUT_MS + ' ms: ' + side + ' ' + target + ' service=' + link.status);
             } else if (link.status === 'visible') video.deadline = null;
             else if (video.deadline === null) video.deadline = now + VIDEO_TIMEOUT_MS;
         }
-        const allowed = enabled && online && ready && !reverse && !deniedSide && !timedOutSide;
+        // Preparation belongs to the indicator, not the lifetime of a socket.
+        // The camera confirmation deadline takes over once changeState is queued.
+        const preparing = camera.preparation && camera.preparation.side === side;
+        if (preparing && !ready) {
+            blockedSide = side;
+            log.warn('Video preparation interrupted ' + side + ' service=' + link.status);
+        } else if (preparing && !camera.request && now - camera.preparation.start >= VIDEO_TIMEOUT_MS) {
+            blockedSide = side;
+            log.warn('Video preparation timeout ' + side + ' after ' + VIDEO_TIMEOUT_MS + ' ms');
+        }
+        const allowed = enabled && online && ready && !reverse && !deniedSide && !blockedSide;
         // Only a missing interface can skip the check. A configured proxy
         // may still be starting or reconnecting to an occupied camera.
         const sub = xview && xview.side === side && xview.sub;
@@ -129,6 +139,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             sampledAt = sub.missing ? primaryAt : Math.min(primaryAt, xview.at);
         }
         camera.update(allowed && !reconnecting, side, target, state, now, checked, sampledAt);
+        if (preparing && camera.failed) blockedSide = side;
         if (camera.failed) video = null;
         if (!video && camera.output !== '0') video = { side, target, deadline: now + VIDEO_TIMEOUT_MS };
         watchSide(allowed && !camera.failed ? side : null);
@@ -138,7 +149,7 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         const cluster = camera.output[0] === 'C';
         status = !enabled ? 'Off' : !online ? 'Vehicle signal unavailable' : reverse ? 'Reverse gear' :
             deniedSide ? 'Cluster display unavailable' :
-            !ready ? 'Waiting for video service' : timedOutSide || camera.failed ? 'Camera unavailable' :
+            !ready ? 'Waiting for video service' : blockedSide || camera.failed ? 'Camera unavailable' :
             turn === 'both' ? 'Hazard lights' : mode(state) === 'busy' ||
             (mode(state) === 'active' && !camera.request) ? 'Camera in use' :
             cluster && link.status === 'clusterFull' ? 'Cluster video busy' :

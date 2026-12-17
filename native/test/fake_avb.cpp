@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic RTP packets for the host process test. See upstream/test/fake_msdk.h.
+#include "../upstream/test/fake_msdk.h"
+#include <cstdlib>
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstring>
 #include <thread>
+#include <poll.h>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -21,6 +25,9 @@ void *ias_avbbridge_create_receiver(const char *, const char *stream) {
     return &producer;
 }
 int ias_avbbridge_register_H264_cb(void *handle, void (*callback)(void *, const IasAvbPacket *, void *), void *user) {
+    const bool delayed = std::getenv("TEST_DELAYED") != nullptr;
+    fake_msdk::delay = delayed ? 2 : 0;
+    fake_msdk::timestamps = !std::getenv("TEST_NO_TIMESTAMP");
     running = true;
     producer = std::thread([=] {
         uint8_t seq = 0, ts = 0;
@@ -30,12 +37,25 @@ int ias_avbbridge_register_H264_cb(void *handle, void (*callback)(void *, const 
             IasAvbPacket input{uint32_t(packet.size()), packet.data()};
             callback(handle, &input, user);
         };
+        // A high bit changes the image without starting a fresh sequence.
+        uint8_t value = 0;
         while (running) {
             ++ts;
-            emit({0x67,'1','2','8','0','x','4','8','0'}, false);
-            emit({0x68,0x50}, false);
-            emit({0x65,0x88,71,0x80}, true);
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            pollfd input{STDIN_FILENO, POLLIN, 0};
+            if (poll(&input, 1, 0) > 0 && (input.revents & POLLIN)) {
+                if (read(STDIN_FILENO, &value, 1) != 1) return;
+                if (value & 0x80) {
+                    value &= 0x7f;
+                    emit({0x41,0x98,value,0x80}, true);
+                } else {
+                    emit({0x67,'1','2','8','0','x','4','8','0'}, false);
+                    emit({0x68,0x50}, false);
+                    emit({0x65,0x88,value,0x80}, true);
+                }
+            } else if (value) {
+                emit({0x41,0x98,value,0x80}, true);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(delayed ? 90 : 30));
         }
     });
     return 0;

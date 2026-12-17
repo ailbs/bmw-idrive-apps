@@ -26,7 +26,9 @@ function cameraState(primary, secondary) {
 }
 
 class Camera {
-    constructor(call, display, log) {
+    constructor(call, display, log, prepare) {
+        this.prepare = prepare;
+        this.preparation = null;
         this.call = call;
         this.display = display;
         this.log = log;
@@ -60,6 +62,10 @@ class Camera {
                 this.log.warn('Camera confirmation timeout ' + side + ' after ' + CONFIRM_MS + ' ms');
             }
         }
+        // Losing an idle camera while arming ends this turn, even if detach
+        // immediately reports OFF again. Never claim a parking view.
+        if (this.preparation && !this.request && enabled && side === this.preparation.side &&
+            status !== 'idle') this.failed = true;
         this.allowed = enabled && !this.retiring && !this.failed && (status === 'idle' || !!match);
         this.wanted = this.allowed ? side : null;
         // Once invalid, a queued operation stays cancelled even if the same side returns.
@@ -71,6 +77,15 @@ class Camera {
         if (queued && (!this.allowed || status !== 'idle' || queued.side !== side ||
             (queued.method === 'changeState' && (!checked || (queued.retry && !fresh))))) this.queued = null;
         const live = match && this.request === this.wanted && !this.pending;
+        if (this.preparation) {
+            if (live) {
+                this.log.info('Video display authorized ' + side + ' elapsed_ms=' + (now - this.preparation.start));
+                this.preparation = null;
+            } else if (this.wanted !== this.preparation.side || (!this.request && !checked)) {
+                this.display('0');
+                this.preparation = null;
+            }
+        }
         if (live) this.confirmed = true;
         // Only the camera perspective follows the signal on the centre screen.
         const command = !live ? '0' : target === 'cluster' ? (side === 'left' ? 'CL' : 'CR') : CENTRE[target];
@@ -98,6 +113,12 @@ class Camera {
             const desiredState = { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: VIEW[side] };
             const repeat = !!this.request;
             if (!repeat) {
+                if (!this.preparation) {
+                    this.preparation = { side, start: now };
+                    this.log.info('Video preparation started ' + side);
+                }
+                if (!this.prepare(side)) return;
+                this.log.info('Video receiver ready ' + side + ' elapsed_ms=' + (now - this.preparation.start));
                 this.request = side;
                 this.acceptedAt = null;
                 this.since = now;

@@ -48,5 +48,18 @@ int main() {
     picture(3, 36, true);
     picture(3, 36, false);
     assert((frames == Bytes{31,41,36,36}));
+    // One SPS/PPS at turn onset. Promotion must preserve the reference chain.
+    frames.clear();
+    assert(stream.select(4, &error));
+    picture(4, 31, true);
+    for (int i = 32; i < 122; ++i) picture(4, i, false);
+    assert(frames.size() == 91 && frames.back() == 121);
+    assert(stream.select(5, &error));
+    picture(4, 122, true);
+    picture(5, 123, false);
+    assert(!stream.hasSequenceHeader());
+    picture(5, 124, true);
+    assert(stream.hasSequenceHeader());
+    assert(frames.size() == 92 && frames.back() == 124);
     puts("stream_test: ok");
 }

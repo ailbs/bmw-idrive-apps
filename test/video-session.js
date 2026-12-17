@@ -20,13 +20,17 @@ async function drive(background, screen, scenario) {
         frame() { this.visible = !full; this.problem = full ? 'full' : null; },
         close() {},
     }), () => now);
-    const connect = () => route.connect(() => {});
+    const connect = () => route.connect(id => { if (id < 0 && !scenario.startsWith('prepare')) route.prepared(-id); });
     connect();
     const link = {
+        prepare(side) {
+            this.send(side === 'left' ? 'PL' : 'PR');
+            return route.armed;
+        },
         command: '0', status: 'ready',
         send(command) {
             this.command = command;
-            this.status = { V: 'visible', R: 'ready', W: 'waiting', B: 'clusterFull' }[route.select(command)];
+            this.status = { P: 'ready', V: 'visible', R: 'ready', W: 'waiting', B: 'clusterFull' }[route.select(command)];
         },
         tick(enabled) { this.send(enabled ? this.command : '0'); },
     };
@@ -88,6 +92,64 @@ async function drive(background, screen, scenario) {
         await flush();
         turn(7);
         await flush();
+        if (scenario.startsWith('prepare')) {
+            await advance(3, true);
+            const previous = route.request;
+            assert.strictEqual(route.command, 'PL');
+            assert.strictEqual(route.screen, null);
+            assert.deepStrictEqual(calls, ['clientAttach']);
+            if (['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart'].includes(scenario)) {
+                if (scenario === 'prepareExpiredRestart') {
+                    await advance(12);
+                    assert.strictEqual(warnings.filter(s => s.includes('preparation timeout')).length, 1);
+                }
+                if (scenario === 'prepareParkingRestart') events.currentState({ application: 'RFK' });
+                for (let i = 0; i < 2; ++i) {
+                    route.disconnect();
+                    await advance(3);
+                    connect();
+                    turn(7);
+                    await advance(6, true);
+                }
+                assert.deepStrictEqual(calls, ['clientAttach', 'clientDetach']);
+                assert.strictEqual(route.command, '0');
+                assert.strictEqual(route.screen, null);
+                const opposite = scenario === 'prepareRestart';
+                if (!opposite) turn(0);
+                turn(opposite ? 8 : 7);
+                await advance(3);
+                assert.strictEqual(route.command, opposite ? 'PR' : 'PL');
+                route.prepared(route.request);
+                await advance(4, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.strictEqual(calls.filter(c => c === 'changeState').length, 1);
+                return;
+            }
+            if (scenario === 'prepareTimeout') {
+                await advance(18, true);
+                assert.strictEqual(warnings.filter(s => s.includes('preparation timeout')).length, 1);
+            } else if (scenario === 'prepareOpposite') {
+                turn(8);
+                await advance(2, true);
+                assert.strictEqual(route.command, 'PR');
+                route.prepared(previous);
+                await step(true);
+                assert(!calls.includes('changeState'));
+                route.prepared(route.request);
+                await advance(4, true);
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                return;
+            } else if (scenario === 'prepareReverse') gear('R');
+            else if (scenario === 'prepareParking') events.currentState({ application: 'RFK' });
+            else turn(0);
+            route.prepared(previous);
+            await advance(4, true);
+            assert.strictEqual(route.command, '0');
+            assert.strictEqual(route.screen, null);
+            assert(!calls.includes('changeState'));
+            return;
+        }
         if (retryCase) {
             const original = ['clientAttach', 'changeState'];
             await advance(4);
@@ -229,7 +291,9 @@ async function drive(background, screen, scenario) {
 module.exports = async function videoSession(root) {
     const { background } = require(path.join(root, 'session'));
     const failures = [];
-    const scenarios = ['restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
+    const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
+            'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
+            'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
             'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero'];
     for (const screen of ['cluster', 'centre']) {

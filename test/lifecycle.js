@@ -65,7 +65,7 @@ module.exports = async function lifecycleTest(root) {
     const events = {}, calls = [], commands = [], warnings = [];
     const app = new EventEmitter();
     const config = { enabled: true, screen: 'centre', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
-    const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
+    const link = { prepare: () => true, status: 'ready', send(c) { commands.push(c); }, tick() {} };
     let failRelease = false, closed = 0;
     const session = await background({
         app, log: { info() {}, warn: msg => warnings.push(msg) }, onPanic() {},
@@ -164,7 +164,7 @@ module.exports = async function lifecycleTest(root) {
 async function interruption(background, screen, side, phase, cause) {
     const events = {}, commands = [], clients = new Set();
     const app = new EventEmitter(), config = { screen, centreCorner: 'topRight', enabled: true, hideDelay: 2, sides: 'both' };
-    const link = { status: 'ready', send(c) { commands.push(c); }, tick() {} };
+    const link = { prepare: () => true, status: 'ready', send(c) { commands.push(c); }, tick() {} };
     const perspective = side === 7 ? 3 : 4;
     let change, panic, complete, readers = 0, cookie = 0, requests = 0;
     const session = await background({
@@ -226,7 +226,8 @@ async function interruption(background, screen, side, phase, cause) {
         await flush();
         const expected = screen === 'cluster' ? (side === 7 ? 'CL' : 'CR') : 'HR';
         assert.strictEqual(requests, phase === 'checking' ? 0 : 1);
-        assert.deepStrictEqual(commands, shown ? [expected, '0'] : []);
+        const stoppedPreparation = phase !== 'checking';
+        assert.deepStrictEqual(commands, shown ? [expected, '0'] : stoppedPreparation ? ['0'] : []);
     } finally { await session.stop(); }
     assert.strictEqual(clients.size, 0);
     assert.strictEqual(readers, 0);
@@ -238,7 +239,7 @@ async function queuedRequest(background, kit, operation, cause) {
     const events = {}, calls = [], warnings = [], app = new EventEmitter();
     const config = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 2 };
     const idle = { application: 'OFF' };
-    const link = { status: 'ready', send: assert.fail, tick() {} };
+    const link = { prepare: () => true, status: 'ready', send(command) { assert.strictEqual(command, '0'); }, tick() {} };
     const proxy = { callMethod(method, args) {
         calls.push(method);
         if (method === 'clientAttach') return 0;
@@ -332,7 +333,8 @@ async function queuedRequest(background, kit, operation, cause) {
         if (cause === 'valid') expected.push(operation);
         if (expected.length) expected.push('clientDetach');
         assert.deepStrictEqual(calls, expected);
-        assert.deepStrictEqual(warnings, []);
+        const interrupted = operation === 'changeState' && cause === 'link';
+        assert.deepStrictEqual(warnings, interrupted ? ['Video preparation interrupted left service=offline'] : []);
     } finally {
         if (resume) resume();
         await session.stop();
@@ -350,7 +352,7 @@ async function queueRecovery(Camera, kit) {
         assert.strictEqual(args.cookie, 42);
     } };
     const camera = new Camera((method, args, valid) => kit.call(proxy, method, args, 2500, undefined, valid),
-        frame => frames.push(frame), { info() {}, warn: assert.fail });
+        frame => frames.push(frame), { info() {}, warn: assert.fail }, () => true);
     const update = (side, state = idle) => camera.update(true, side, 'cluster', state, Date.now());
     async function attach(side) {
         update(side);
@@ -370,7 +372,7 @@ async function queueRecovery(Camera, kit) {
     await camera.pending;
     update('right', { application: 'DR_ACTIVE', perspective: 4 });
     await camera.shutdown();
-    assert.deepStrictEqual(frames, ['CR', '0']);
+    assert.deepStrictEqual(frames, ['0', 'CR', '0']);
     assert.deepStrictEqual(sent, ['clientAttach', 'clientDetach', 'clientAttach', 4, 'clientDetach']);
 
     update('left');
@@ -388,7 +390,7 @@ async function frameTimeout(background, screen) {
     const events = {}, calls = [], commands = [], warnings = [];
     const config = { enabled: true, screen, centreCorner: 'topRight', sides: 'both', hideDelay: 3 };
     const idle = { application: 'OFF' }, active = { application: 'DR_ACTIVE', perspective: 3 };
-    const link = { status: 'ready', tick() {}, send(command) { commands.push(command); this.status = 'ready'; } };
+    const link = { prepare: () => true, status: 'ready', tick() {}, send(command) { commands.push(command); this.status = 'ready'; } };
     const session = await background({
         app: new EventEmitter(), log: { info() {}, warn: msg => warnings.push(msg) }, onPanic() {},
         settings: { get: key => config[key], onChange() {} },

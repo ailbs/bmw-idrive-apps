@@ -27,7 +27,7 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.1 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.2 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
@@ -42,7 +42,7 @@ Both video services send standard output and errors to the system journal. After
 journalctl -u turn-view-assist.service -u turn-view-assist-decoder.service -n 100 --no-pager
 ```
 
-Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. A decoded frame confirms that video reached the bridge. Check for **Live video** in the app and verify the actual screen separately.
+Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. Check for **Live video** in the app and verify the actual screen separately.
 
 ## Before a release
 

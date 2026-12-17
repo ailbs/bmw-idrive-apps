@@ -51,7 +51,7 @@ async function attach(hu, impl, publish) {
         },
         close() { publish({ t: 'tvaview', cmd: '0' }); },
     }), Date.now);
-    route.connect(() => {});
+    route.connect(id => { if (id < 0) route.prepared(-id); });
     // Synthetic frames travel through the same readiness and expiry checks as decoded frames.
     const timer = setInterval(() => {
         route.expire();
@@ -59,6 +59,10 @@ async function attach(hu, impl, publish) {
     }, 33);
     timer.unref();
     const link = {
+        prepare(side) {
+            this.send(side === 'left' ? 'PL' : 'PR');
+            return route.armed;
+        },
         status: 'ready',
         tick(enabled) { this.send(enabled ? route.command : '0'); },
         warning(code) { if (route.command !== '0') route.select(route.command, code); },
