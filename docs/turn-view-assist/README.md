@@ -14,7 +14,11 @@ Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrumen
 
 On the instrument cluster, the picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. On the centre screen, choose **Settings → Window position**. The window stays in the same corner for both turn directions. Only the camera view changes. Choose one display at a time.
 
-Side cameras start off. While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
+Side cameras start off. Switching the feature off immediately hides the view and stops monitoring vehicle signals. Switching it back on reads the current vehicle state again.
+
+While idle, the enabled app listens for vehicle signals and keeps the camera client ready. A turn signal on an enabled side starts the video connection and periodic camera checks. Both stop when the view closes.
+
+While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
 
 | Setting | Options | Default |
 | --- | --- | --- |
@@ -49,6 +53,8 @@ The delay keeps an existing live view open. Changing direction, turning on the h
 You need a BMW iDrive 7 MGU with factory Surround View and access to both individual side cameras. Front and rear cameras alone are insufficient.
 
 For the instrument cluster, set **Instrument cluster → Central display area → Map view**. Check both edges of the picture while parked. Gauges can cover additional details.
+
+If the factory reversing or surround view is active when you signal, the app skips that turn. Signal again after the parking view closes to request a side view.
 
 The video receiver has three seconds to get ready before the app requests a camera view. A timeout, service interruption or parking takeover during preparation ends that attempt, even if the service reconnects. If no picture appears within three seconds of camera confirmation, or a picture disappears for three seconds, the app releases the camera. Reconnecting the video service does not restart the timer. Cancel the turn signal and activate it again to retry.
 

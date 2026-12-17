@@ -276,16 +276,29 @@ function liveLoop(hu) {
 function liveSignals(hu) {
     const subs = hu.subs = {};
     const no = () => Promise.reject(new Error('emulator: no SOME/IP'));
-    hu.feed = (iface, field, value, avail) => (subs[iface] || []).forEach((s) => {
-        if (!s.h[field]) return;
-        if (avail !== false) s.res.available = true;
-        try { s.h[field](value); } catch (e) { hu.log.warn(iface + '.' + field + ': ' + e); }
-    });
+    const samples = new Map();
+    hu.feed = (iface, field, value, avail) => {
+        if (avail !== false) samples.set(iface + '.' + field, value);
+        else samples.delete(iface + '.' + field);
+        for (const s of subs[iface] || []) {
+            if (!s.h[field]) continue;
+            if (avail !== false) s.res.available = true;
+            try { s.h[field](value); } catch (e) { hu.log.warn(iface + '.' + field + ': ' + e); }
+        }
+    };
     return {
         watch: async (iface, inst, handlers) => {
             const res = { iface, available: false, proxy: null, error: null, shutdown: () => Promise.resolve() };
             if (iface.endsWith('XView3D')) return { ...res, missing: true };
-            (subs[iface] = subs[iface] || []).push({ h: handlers || {}, res });
+            const entry = { h: handlers || {}, res };
+            (subs[iface] = subs[iface] || []).push(entry);
+            res.shutdown = async () => { subs[iface] = subs[iface].filter(s => s !== entry); };
+            for (const field of Object.keys(entry.h)) {
+                const key = iface + '.' + field;
+                if (!samples.has(key)) continue;
+                res.available = true;
+                entry.h[field](samples.get(key));
+            }
             return res;
         },
         proxy: no, call: no, set: no, on: no, onAvailable: () => Promise.resolve(), hasNative: () => false,

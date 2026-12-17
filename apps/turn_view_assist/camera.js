@@ -5,6 +5,10 @@
 const CONFIRM_MS = 3000, RETRY_MS = 1000;
 const VIEW = { left: 3, right: 4 };
 const CENTRE = { topLeft: 'HL', topRight: 'HR' };
+function isParkingView(state) {
+    return !!state && (state.application === 'RFK' || state.application === 'TOPREARVIEW');
+}
+
 function mode(state) {
     if (!state) return 'unknown';
     const a = state.application;
@@ -164,4 +168,4 @@ class Camera {
     }
 }
 
-module.exports = { Camera, mode, cameraState };
+module.exports = { Camera, mode, cameraState, isParkingView };

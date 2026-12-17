@@ -1,6 +1,7 @@
 'use strict';
 const { turnOf } = require('./indicators');
-const { Camera, mode, cameraState } = require('./camera');
+const { Camera, mode, cameraState, isParkingView } = require('./camera');
+const { decode } = require('./blindspot/decoder');
 const { createMonitor } = require('./blindspot');
 const { Link } = require('./link');
 const { selectionOf } = require('./kit/car');
@@ -8,13 +9,62 @@ const { watchPower } = require('./kit/condition');
 
 const VIDEO_TIMEOUT_MS = 3000;
 const ICAM = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
-async function background({ app, signals, settings, onPanic, log }, link) {
+// The app owns the settings and lifecycle listeners. Each enabled period owns
+// its own vehicle connections, timers and camera state.
+async function background(ctx, link) {
+    const { app, settings, onPanic, log } = ctx;
+    let active = null, closing = null, stopped = false, panic = false;
+    function reconcile(key) {
+        if (stopped || !settings.get('enabled')) {
+            if (active) {
+                const previous = active;
+                active = null;
+                closing = previous.stop().then(() => {
+                    closing = null;
+                    if (!stopped && settings.get('enabled')) return reconcile();
+                });
+            }
+            return closing;
+        }
+        if (closing) return closing;
+        if (active) return active.change(key);
+        active = startSession(ctx, link, panic);
+        return active.ready;
+    }
+    function stop() {
+        if (!stopped) {
+            stopped = true;
+            process.removeListener('SIGTERM', terminate);
+            app.removeListener('shutdown', stop);
+            reconcile();
+        }
+        return closing || Promise.resolve();
+    }
+    function terminate() { stop().then(() => process.exit(0)); }
+    app.on('shutdown', stop);
+    process.once('SIGTERM', terminate);
+    onPanic(on => {
+        panic = on;
+        if (active) active.setPanic(on);
+    });
+    settings.onChange(key => {
+        const task = reconcile(key);
+        if (task) task.catch(e => log.error('Session transition: ' + e.message));
+    });
+    await reconcile();
+    return {
+        snapshot: () => active ? active.snapshot() : { turn: null, status: 'Off', blindSpot: decode() },
+        stop,
+    };
+}
+
+function startSession({ signals, settings, log }, link, panic) {
     if (!link) link = new Link(log, refresh, refresh);
     const blindSpot = createMonitor(signals, link, log);
     let primary, primaryAt = 0, deniedSide = null, waitingForLight = false;
     let video = null, blockedSide = null;
     let xview = null, viewTask = Promise.resolve();
-    let turn = null, since = 0, reverse, panic = false, power = true, stopped = false;
+    let turn = null, since = 0, reverse, power = true, stopped = false;
     const watches = [];
     log.info('Session start enabled=' + settings.get('enabled') + ' display=' + settings.get('screen'));
     let lastStage;
@@ -28,6 +78,18 @@ async function background({ app, signals, settings, onPanic, log }, link) {
         return signals.call(icam.proxy, method, args, 2500, undefined, canDispatch);
     }, command => link.send(command), log, side => link.prepare(side));
     let status = 'Off', hold = null;
+    let monitoring = null, nextRead = 0, awaitingPrimary = false;
+    function monitor(side, now) {
+        if (side === monitoring) return;
+        const wasActive = !!monitoring;
+        monitoring = side;
+        awaitingPrimary = !!(side && icam.refresh);
+        if (awaitingPrimary) {
+            nextRead = now + 1000;
+            icam.refresh({ fresh: true });
+        }
+        if (wasActive !== !!side) link.tick(!!side, now);
+    }
     // Keep the auxiliary reader only for this request. Invalidate its callbacks
     // immediately, even when watch() is still starting up during a side switch.
     function watchSide(side) {
@@ -122,14 +184,20 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             blockedSide = side;
             log.warn('Video preparation timeout ' + side + ' after ' + VIDEO_TIMEOUT_MS + ' ms');
         }
-        const allowed = enabled && online && ready && !reverse && !deniedSide && !blockedSide;
         // Only a missing interface can skip the check. A configured proxy
         // may still be starting or reconnecting to an occupied camera.
         const sub = xview && xview.side === side && xview.sub;
         if (sub && (!sub.available || now - xview.at >= 2000)) xview.state = null;
         const secondary = sub && xview.state;
         const state = cameraState(primary, secondary);
-        const checked = !!(sub && (sub.missing || (sub.available && xview.state)));
+        // A parking view owns this turn even if it closes before the signal ends.
+        const parking = isParkingView(primary) || isParkingView(secondary);
+        if (side && parking) blockedSide = side;
+        const eligible = enabled && online && !reverse && !deniedSide && !blockedSide;
+        if (eligible && side) monitor(side, now);
+        // An intentionally disconnected video bridge must not release a warm client.
+        const allowed = eligible && (ready || (!camera.request && !camera.preparation));
+        const checked = !awaitingPrimary && !!(sub && (sub.missing || (sub.available && xview.state)));
         // Keep the reader alive while waiting for its first post-reconnect sample.
         const reconnecting = xview && xview.side === side && xview.disconnected;
         // Both providers must have reported again since the first call returned.
@@ -138,18 +206,24 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             (sub.missing || (mode(secondary) === 'idle' && secondary.perspective !== 255))) {
             sampledAt = sub.missing ? primaryAt : Math.min(primaryAt, xview.at);
         }
-        camera.update(allowed && !reconnecting, side, target, state, now, checked, sampledAt);
-        if (preparing && camera.failed) blockedSide = side;
+        camera.update(allowed && !reconnecting, ready ? side : null, target, state, now, checked, sampledAt);
+        if (side && camera.failed) blockedSide = side;
         if (camera.failed) video = null;
         if (!video && camera.output !== '0') video = { side, target, deadline: now + VIDEO_TIMEOUT_MS };
-        watchSide(allowed && !camera.failed ? side : null);
-        if (camera.output === '0') endHold();
+        if (hold && camera.output === '0') {
+            // The indicator is already off. A takeover ends only the retained view.
+            endHold();
+            blockedSide = null;
+        }
+        if (!eligible || !side || (!turn && !hold) || camera.failed) monitor(null, now);
+        watchSide(allowed ? monitoring : null);
+        schedule();
         blindSpot.select(settings.get('blindSpot') && camera.output !== '0' &&
             link.status === 'visible' ? side : null);
         const cluster = camera.output[0] === 'C';
         status = !enabled ? 'Off' : !online ? 'Vehicle signal unavailable' : reverse ? 'Reverse gear' :
-            deniedSide ? 'Cluster display unavailable' :
-            !ready ? 'Waiting for video service' : blockedSide || camera.failed ? 'Camera unavailable' :
+            parking && side ? 'Camera in use' : deniedSide ? 'Cluster display unavailable' :
+            monitoring && !ready ? 'Waiting for video service' : blockedSide || camera.failed ? 'Camera unavailable' :
             turn === 'both' ? 'Hazard lights' : mode(state) === 'busy' ||
             (mode(state) === 'active' && !camera.request) ? 'Camera in use' :
             cluster && link.status === 'clusterFull' ? 'Cluster video busy' :
@@ -168,16 +242,18 @@ async function background({ app, signals, settings, onPanic, log }, link) {
                 ' attached=' + (camera.cookie !== null) + ' request=' + (camera.request || '-'));
         }
     }
-    const [icam, light, gear, lifecycle] = await Promise.all([
+    let icam, light, gear, lifecycle, timer, observed, retryRelease;
+    const ready = Promise.all([
         signals.watch(ICAM, '1', { currentState(v) {
             // A prior ECU sample must not prolong a view the proxy just lost.
             if (xview && mode(primary) === 'active' && mode(v) === 'idle' && mode(xview.state) === 'active') {
                 xview.state = null;
             }
+            awaitingPrimary = false;
             primaryAt = Date.now();
             primary = v;
             refresh();
-        } }, log, { pollMs: 1000, onDisconnect() { primary = null; refresh(); } }),
+        } }, log, { onDisconnect() { primary = null; refresh(); } }),
         signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: signal }, log, {
             onDisconnect() { waitingForLight = true; turn = null; endHold(); refresh(); },
         }),
@@ -187,40 +263,68 @@ async function background({ app, signals, settings, onPanic, log }, link) {
             if (next !== reverse) { reverse = next; refresh(); }
         } }, log, { onDisconnect() { reverse = undefined; refresh(); } }),
         watchPower(signals, log, (on) => { power = on; refresh(); }),
-    ]);
-    watches.push(icam, light, gear);
-    onPanic((on) => { panic = on; refresh(); });
-    settings.onChange((key) => {
+    ]).then(subscriptions => {
+        [icam, light, gear, lifecycle] = subscriptions;
+        watches.push(icam, light, gear);
+        if (stopped) return;
+        refresh();
+    });
+    function change(key) {
         const moving = key === 'screen' || (key === 'centreCorner' && settings.get('screen') === 'centre');
         if (key === 'hideDelay' || moving) endHold();
         refresh();
-    });
-    const tick = () => {
-        refresh();
-        link.tick(settings.get('enabled') && !panic && power, Date.now());
-    };
-    const timer = setInterval(tick, 200);
-    tick();
-    let stopping;
-    function stop() {
-        if (!stopping) stopping = shutdown();
-        return stopping;
     }
-    async function shutdown() {
+    function schedule() {
+        clearTimeout(retryRelease);
+        if (monitoring) {
+            if (!timer) timer = setInterval(tick, 200);
+            return;
+        }
+        clearInterval(timer);
+        timer = null;
+        // Idle has no heartbeat. Finish warm-up and any late release on completion.
+        if (camera.pending) {
+            if (observed === camera.pending) return;
+            const releasing = camera.retiring;
+            observed = camera.pending;
+            observed.then(() => {
+                if (!monitoring && (releasing || camera.cookie !== null || camera.failed)) refresh();
+            });
+        } else if (camera.releaseFailed) {
+            retryRelease = setTimeout(refresh, camera.releaseFailed - Date.now());
+        }
+    }
+    function tick() {
+        if (stopped || !timer) return;
+        refresh();
+        if (!monitoring) return;
+        const now = Date.now();
+        if (icam.refresh && now >= nextRead) {
+            nextRead = now + 1000;
+            icam.refresh();
+        }
+        link.tick(true, now);
+    }
+    async function stop() {
+        // Withdraw the picture synchronously on disable, including a delayed hide.
+        if (!settings.get('enabled')) refresh();
         stopped = true;
         clearInterval(timer);
+        clearTimeout(retryRelease);
         endHold();
         watchSide(null);
         const closing = blindSpot.close();
         link.tick(false);
-        await camera.shutdown();
-        if (lifecycle) watches.push(lifecycle);
-        await Promise.all([closing, viewTask, ...watches.map((sub) => sub.shutdown())]);
-        process.removeListener('SIGTERM', terminate);
+        const release = camera.shutdown();
+        await ready;
+        // The ICAM proxy must remain usable through any late attach and detach.
+        await Promise.all([closing, viewTask, release.then(() => icam.shutdown()),
+            light.shutdown(), gear.shutdown(), lifecycle && lifecycle.shutdown()]);
     }
-    function terminate() { stop().then(() => process.exit(0)); }
-    app.on('shutdown', stop);
-    process.once('SIGTERM', terminate);
-    return { snapshot: () => ({ turn, status, blindSpot: blindSpot.current }), stop };
+    return {
+        ready, change, stop,
+        setPanic(on) { panic = on; refresh(); },
+        snapshot: () => ({ turn, status, blindSpot: blindSpot.current }),
+    };
 }
 module.exports = { background };

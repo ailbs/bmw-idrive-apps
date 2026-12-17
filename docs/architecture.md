@@ -4,10 +4,16 @@
 
 ## From turn signal to screen
 
+The app keeps its settings and shutdown listeners while disabled. Enabling creates one session with fresh indicator, gear, camera and power subscriptions. Disabling withdraws the view immediately, cancels the hide delay, stops the 200 ms check and closes blind spot monitoring and the video link. The camera subscription stays open through any pending client attach and release. A rapid re-enable waits for cleanup before subscribing again.
+
 1. [Indicators](../apps/turn_view_assist/indicators.js) reads the light signal. [Session](../apps/turn_view_assist/session.js) combines it with the selected sides, power, gear, signal availability and camera state. The app starts with the head unit. Side views default to off. Side requests require a valid gear sample. Reverse, an invalid sample or loss of the gear service cancels the current turn.
 2. [Camera](../apps/turn_view_assist/camera.js) attaches an indirect client to ICAM2Proxy. It requests perspective 3 for left or 4 for right. Display starts only after the head unit reports DR_ACTIVE with the requested perspective. The app detaches its own client and never sends a global camera OFF command.
 3. [Link](../apps/turn_view_assist/link.js) sends the selected display and placement to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
 4. [Frames](../tools/turn-view-assist-service/frames.js) associates each frame with a local request. [Screens](../tools/turn-view-assist-service/screens.js) forwards frames to the cluster or centre renderer. The centre display uses a triple buffer in shared memory. No video is saved to disk.
+
+While enabled and idle, the session listens for vehicle changes and keeps the indirect camera client warm when available. It has no periodic camera read, 200 ms check or video socket. Registration and release completions update the session directly. A failed release schedules a one-shot retry.
+
+An eligible turn opens the video socket and starts the auxiliary watch in parallel. When the primary interface has a getter, the session requests a fresh read before selecting a perspective. A pending older read is discarded and followed by a new read. During a turn or a visible closing delay, the session checks deadlines and renews the video lease every 200 ms and requests the primary state every second. Withdrawal closes the socket and the auxiliary watch. The bridge exits after three seconds without a control client.
 
 ### Video preparation
 
@@ -16,6 +22,8 @@ After checking the camera is idle, the app sends PL or PR. The decoder starts a 
 Preparation has a separate three-second deadline. Timeout, receiver loss or a parking takeover during preparation ends the attempt for that indicator. A service reconnect cannot restart it. Cancelling or changing direction clears the block. If a frame lacks a valid decoder timestamp and earlier input could still be buffered, the decoder discards the frame and starts a clean sequence after the guard. The display deadline stays unchanged. The app never asks the camera to enter standby. The bridge rejects earlier decoder handshakes. Install the matching 0.2.2 service and app together.
 
 ### Camera confirmation
+
+A confirmed RFK or TOPREARVIEW state from either camera interface cancels the current turn. If already known, it prevents the video connection from starting. Returning to idle cannot resume the same signal. Cancelling the signal or changing direction permits a new attempt.
 
 Only ICAM2Proxy receives camera control requests. For an eligible turn, the app starts a read-only XView3D CurrentState subscription before sending changeState. It waits for setup, availability and a fresh sample. Only a missing installed interface configuration (signals.watch returns missing=true) permits ICAM2Proxy alone. A provider that is starting, disconnected or failing to initialize does not authorize a new request. The signal reader permits one pending getter per field and discards its reply after a newer notification, disconnect or shutdown. The subscription stays active through a live closing delay. Ending or replacing that request invalidates its samples immediately and closes the subscription, even if setup is still in progress. When ICAM2Proxy reports idle, a matching DR_ACTIVE value from XView3D can confirm an existing request. A parking view, a conflicting active perspective or an unknown primary state blocks display. Losing the optional service or missing two one-second polls invalidates its sample. A primary transition from active to idle discards an older active sample. DR_STANDBY alone never confirms a view. A camera that ignores ICAM2Proxy requests remains unsupported.
 

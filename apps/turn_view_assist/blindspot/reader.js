@@ -5,7 +5,7 @@ const BDC = 0x40, READ = 0x22, MIRRORS = [0xd3, 0x47];
 const accept = replyTo(READ, MIRRORS);
 const BUDGET = 250;
 
-// One lazy diagnostic link per app process. Only the monitor can schedule a read.
+// One lazy diagnostic link per enabled session. Only the monitor can schedule a read.
 class Reader {
     constructor(signals, log) {
         this.diag = new Diag(signals, log);

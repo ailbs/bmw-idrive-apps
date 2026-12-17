@@ -130,7 +130,7 @@ async function delayTest() {
         },
     }, link);
     callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
-    const turn = callbacks.StatusFunctionsIndicators;
+    const turn = v => callbacks.StatusFunctionsIndicators(v);
     async function show() {
         turn(0);
         callbacks.currentState(idle);
@@ -166,7 +166,11 @@ async function delayTest() {
             () => { config.enabled = false; change('enabled'); }, () => panic(true),
         ]) {
             await wait(5);
-            config.enabled = true;
+            if (!config.enabled) {
+                config.enabled = true;
+                change('enabled');
+                await wait(5);
+            }
             panic(false);
             callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
             await show();
@@ -242,6 +246,19 @@ function linkTest() {
         link.send('HL');
         link.send('CL');
         assert.deepStrictEqual(writes.slice(-3), ['HLR1\n', 'HLR1\n', 'CL\n']);
+        socket.destroy = () => {};
+        link.tick(false);
+        const next = new EventEmitter();
+        next.setTimeout = next.write = () => {};
+        net.createConnection = () => next;
+        link.tick(true, 2);
+        assert.strictEqual(link.socket, next);
+        next.emit('connect');
+        next.emit('data', Buffer.from('R'));
+        socket.emit('data', Buffer.from('E'));
+        socket.emit('close');
+        assert.strictEqual(link.socket, next);
+        assert.strictEqual(link.status, 'ready');
     } finally {
         net.createConnection = createConnection;
     }
@@ -276,13 +293,14 @@ async function sessionTest() {
         },
     };
     const session = await background(ctx, link);
-    callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
     try {
-        callbacks.currentState(idle);
-        callbacks.StatusFunctionsIndicators(7);
+        assert.deepStrictEqual(callbacks, {});
         assert.deepStrictEqual(calls, []);
         assert.strictEqual(opened, 0);
-        config.enabled = true; change();
+        config.enabled = true; change('enabled');
+        await wait(5);
+        callbacks.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
+        callbacks.currentState(idle);
         await wait(5);
         assert.strictEqual(opened, 0, 'idle must not poll');
         callbacks.StatusFunctionsIndicators(8);
@@ -383,14 +401,18 @@ async function pendingReaderTest() {
     // Drive the actual Link so the terminal response must close the camera
     // synchronously, without another vehicle signal or watchdog tick.
     const net = require('net'), connect = net.createConnection;
-    const app = new EventEmitter(), socket = new EventEmitter();
+    const app = new EventEmitter();
+    let socket;
     const events = {}, writes = [], calls = [], readers = [];
     let change, pendingReplies = 0;
     const config = { enabled: true, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
-    socket.setTimeout = () => {};
-    socket.write = line => { pendingReplies++; writes.push(line.trim()); };
-    socket.destroy = () => socket.emit('close');
-    net.createConnection = () => socket;
+    net.createConnection = () => {
+        socket = new EventEmitter();
+        socket.setTimeout = () => {};
+        socket.write = line => { pendingReplies++; writes.push(line.trim()); };
+        socket.destroy = () => { pendingReplies = 0; socket.emit('close'); };
+        return socket;
+    };
     try {
         const session = await background({
             app, log: console, onPanic() {},
@@ -412,8 +434,7 @@ async function pendingReaderTest() {
             pendingReplies = 0;
             socket.emit('data', bytes);
         };
-        socket.emit('connect');
-        reply('R');
+        assert.strictEqual(socket, undefined);
         events.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
         const turn = events.StatusFunctionsIndicators;
         let closed = 0;
@@ -421,6 +442,8 @@ async function pendingReaderTest() {
             events.currentState(idle);
             await wait(5);
             turn(7);
+            socket.emit('connect');
+            reply('R');
             await wait(5);
             return readers.shift();
         }
@@ -454,8 +477,15 @@ async function pendingReaderTest() {
         assert(!calls.includes('changeState'), 'losing an occupied provider must not bypass preflight');
         provider.available = true;
         reader.sample(idle);
+        turn(7);
         await wait(5);
-        events.currentState(idle);
+        assert.strictEqual(closed, 2);
+        assert.strictEqual(readers.length, 0);
+        assert(!calls.includes('changeState'), 'parking exit cannot revive the same signal');
+        turn(0);
+        const resumed = await start();
+        resumed.sample(idle);
+        resumed.resolve(available());
         await wait(5);
         assert.strictEqual(writes.pop(), 'PL');
         assert(!calls.includes('changeState'));
@@ -474,8 +504,7 @@ async function pendingReaderTest() {
         assert.strictEqual(calls[calls.length - 1], 'clientDetach');
         assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
         await wait(5);
-        assert.strictEqual(closed, 2);
-        reply('R');
+        assert.strictEqual(closed, 3);
         events.currentState(idle);
         turn(7);
         assert.strictEqual(calls[calls.length - 1], 'clientDetach');
@@ -723,6 +752,7 @@ function packaging() {
     await require('./blindspot')(appRoot);
     await require('./diagnostic-timing')(appRoot);
     await require('./lifecycle')(appRoot);
+    await require('./enable-cycle')(appRoot);
     await require('./video-session')(appRoot);
     await delayTest();
     frameTest();

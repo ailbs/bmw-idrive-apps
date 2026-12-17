@@ -39,7 +39,12 @@ class Link {
     }
     tick(enabled, now) {
         if (!enabled) {
-            if (this.socket) this.socket.destroy();
+            this.retry = 0;
+            if (this.socket) {
+                const socket = this.socket;
+                this.reset();
+                socket.destroy();
+            }
             return;
         }
         if (this.socket) return this.send(this.command);
@@ -47,35 +52,42 @@ class Link {
         this.retry = now + 3000;
         const socket = this.socket = net.createConnection('/run/turn-view-assist.sock');
         socket.setTimeout(1800, () => socket.destroy());
-        socket.on('connect', () => this.send('0'));
+        socket.on('connect', () => { if (this.socket === socket) this.send('0'); });
         // The bridge returns one byte per line, in order. A late reply
         // for the previous display cannot confirm or reject the new one.
         let received = 0;
         socket.on('data', (bytes) => {
+            if (this.socket !== socket) return;
             received += bytes.length;
             if (received <= this.obsolete) return;
             const states = { P: 'ready', W: 'waiting', R: 'ready', V: 'visible', B: 'clusterFull', E: 'clusterUnavailable' };
-            const visible = this.status === 'visible';
+            const previous = this.status;
+            const visible = previous === 'visible';
             const reply = String.fromCharCode(bytes[bytes.length - 1]);
             const prepared = this.prepared;
             this.prepared = reply === 'P' && this.command[0] === 'P';
             this.status = states[reply] || 'offline';
+            const becameReady = (previous === 'offline' || previous === 'waiting') && this.status === 'ready';
             if (this.status === 'clusterUnavailable' || (this.command[0] === 'P' && reply === 'W')) this.onUnavailable();
-            else if (this.onVisibility && (prepared !== this.prepared || visible !== (this.status === 'visible'))) this.onVisibility();
+            else if (this.onVisibility && (becameReady || prepared !== this.prepared || visible !== (this.status === 'visible'))) this.onVisibility();
         });
         socket.on('error', (e) => this.log.warn('Video service: ' + e.message));
         socket.on('close', () => {
+            if (this.socket !== socket) return;
             const visible = this.status === 'visible';
             const preparing = this.command[0] === 'P';
-            this.socket = null;
-            this.prepared = false;
-            this.status = 'offline';
-            this.command = '0';
-            this.sent = this.obsolete = 0;
-            this.lamp = '';
+            this.reset();
             if (preparing) this.onUnavailable();
             else if (visible && this.onVisibility) this.onVisibility();
         });
+    }
+    reset() {
+        this.socket = null;
+        this.prepared = false;
+        this.status = 'offline';
+        this.command = '0';
+        this.sent = this.obsolete = 0;
+        this.lamp = '';
     }
 }
 module.exports = { Link };

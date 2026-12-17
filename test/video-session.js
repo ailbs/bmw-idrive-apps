@@ -39,6 +39,7 @@ async function drive(background, screen, scenario) {
     global.setInterval = (fn, ms) => {
         assert.strictEqual(ms, 200);
         tick = fn;
+        return fn;
     };
     const retryCase = scenario.startsWith('retry');
     let attempts = 0, dispatch;
@@ -71,7 +72,7 @@ async function drive(background, screen, scenario) {
                 setImmediate(() => events.currentState(state));
             },
         },
-    }, link).finally(() => { global.setInterval = interval; });
+    }, link);
     const gear = stage => events.DataPowerTrain2({ statusGearSelectionDrive: stage });
     const turn = events.StatusFunctionsIndicators;
     async function step(frames = false) {
@@ -283,6 +284,7 @@ async function drive(background, screen, scenario) {
         assert.strictEqual(session.snapshot().status, 'Live video');
         assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
     } finally {
+        global.setInterval = interval;
         Date.now = clock;
         await session.stop();
     }

@@ -49,8 +49,16 @@ async function readerTest(kit) {
     reads.shift()('DR_ACTIVE');
     await flush();
     assert.deepStrictEqual(values, ['RFK', 'DR_ACTIVE']);
-    poll();
+    sub.refresh();
     await flush();
+    sub.refresh({ fresh: true });
+    await flush();
+    assert.strictEqual(reads.length, 1);
+    reads.shift()('before turn');
+    await flush();
+    await flush();
+    assert.strictEqual(reads.length, 1);
+    assert.deepStrictEqual(values, ['RFK', 'DR_ACTIVE']);
     await sub.shutdown();
     reads.shift()('OFF');
     notify('RFK');

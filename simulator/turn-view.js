@@ -14,7 +14,7 @@ async function attach(hu, impl, publish) {
         { statusGearSelectionDrive: value });
     const diagnostic = require('./blindspot').install(hu);
     const { geometry, centreGeometry } = require('../tools/turn-view-assist-service/warning');
-    let side;
+    let side, cameraTimer;
     ctx.signals.call = async (proxy, method, args, timeout, whenIdle, canDispatch) => {
         if (whenIdle && !whenIdle()) return 'BUSY';
         if (canDispatch) {
@@ -27,10 +27,12 @@ async function attach(hu, impl, publish) {
         case 'changeState':
             side = perspectives[args.desiredState.perspective];
             if (!side) throw new Error('Unsupported camera perspective');
-            setTimeout(() => state(args.desiredState), 30);
+            clearTimeout(cameraTimer);
+            cameraTimer = setTimeout(() => state(args.desiredState), 30);
             break;
         case 'clientDetach':
-            setTimeout(() => state({ application: 'OFF' }), 10);
+            clearTimeout(cameraTimer);
+            cameraTimer = setTimeout(() => state({ application: 'OFF' }), 10);
             break;
         default: throw new Error('Unsupported camera method ' + method);
         }
@@ -53,11 +55,11 @@ async function attach(hu, impl, publish) {
     }), Date.now);
     route.connect(id => { if (id < 0) route.prepared(-id); });
     // Synthetic frames travel through the same readiness and expiry checks as decoded frames.
-    const timer = setInterval(() => {
+    let timer;
+    function frame() {
         route.expire();
         route.frame(route.request, null);
-    }, 33);
-    timer.unref();
+    }
     const link = {
         prepare(side) {
             this.send(side === 'left' ? 'PL' : 'PR');
@@ -67,6 +69,13 @@ async function attach(hu, impl, publish) {
         tick(enabled) { this.send(enabled ? route.command : '0'); },
         warning(code) { if (route.command !== '0') route.select(route.command, code); },
         send(cmd) {
+            if (cmd === '0') {
+                clearInterval(timer);
+                timer = null;
+            } else if (!timer) {
+                timer = setInterval(frame, 33);
+                timer.unref();
+            }
             this.status = route.select(cmd, cmd === route.command ? route.lamp : '') === 'V' ? 'visible' : 'ready';
         },
     };

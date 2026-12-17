@@ -74,6 +74,8 @@ const watching = (iface) => watched.get(iface) || 0;
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
  * opts.onDisconnect(): invalidate cached samples synchronously when the provider goes away.
+ * sub.refresh(), when a getter exists, requests an immediate read. With fresh: true
+ * an older in-flight getter is discarded and followed by a new read, without overlap.
  * opts.pollMs: also re-read those fields that often while the provider is available - for
  * fields a car may not notify (BMW's x_call only ever reads TPMS, it never subscribes).
  */
@@ -103,15 +105,23 @@ async function watch(iface, instance, handlers, log, opts) {
         const fetchAll = () => fields.forEach((f) => {
             if (down || !res.available || reads.has(f)) return;
             if (cfg.fields && cfg.fields[f] && cfg.fields[f].getter) {
-                const read = p.getValue(f, 3000);
+                const read = { superseded: false };
                 reads.set(f, read);
-                read.then((v) => {
-                    if (reads.get(f) === read) receive(f, v);
-                }, () => {
-                    if (reads.get(f) === read) reads.delete(f);
-                });
+                const finish = (ok, value) => {
+                    if (reads.get(f) !== read) return;
+                    reads.delete(f);
+                    if (read.superseded) setImmediate(fetchAll);
+                    else if (ok) receive(f, value);
+                };
+                p.getValue(f, 3000).then(v => finish(true, v), () => finish(false));
             }
         });
+        if (fields.some(f => cfg.fields && cfg.fields[f] && cfg.fields[f].getter)) {
+            res.refresh = ({ fresh = false } = {}) => {
+                if (fresh) for (const read of reads.values()) read.superseded = true;
+                setImmediate(fetchAll);
+            };
+        }
         await nativeTick(() => {
             try {
                 return p.subscribeToAvailability((a) => {
