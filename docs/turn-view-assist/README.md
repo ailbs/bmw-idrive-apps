@@ -18,10 +18,10 @@ Side cameras start off. While parked, switch on **Show side camera** and check e
 
 | Setting | Options | Default |
 | --- | --- | --- |
-| Camera display | Instrument cluster or centre screen | Instrument cluster |
+| Camera display | Instrument cluster or centre screen | Centre screen |
 | Window position (centre screen only) | Top left or top right | Top left |
 | Trigger direction | Both sides, left only or right only | Both sides |
-| Delay after signal ends | Immediately or after 1, 2 or 3 seconds | Immediately |
+| Delay after signal ends | Immediately or after 1, 2 or 3 seconds | 2 seconds |
 | Blind spot warning | On or off | Off |
 
 On vehicles with lane change warning and a compatible diagnostic interface, an amber edge light follows the mirror warning on the camera side. It can stay lit or flash. A missing light can also mean the signal is unavailable. Always check your mirrors.

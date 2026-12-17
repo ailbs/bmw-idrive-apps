@@ -667,6 +667,12 @@ async function languageTest() {
 function packaging() {
     const repo = require('../mgu-repo.json'), spec = require('../apps/turn_view_assist/app.json');
     const tool = require('../tools/turn-view-assist-service/component.json');
+    const built = require(path.join(appRoot, 'kit/app-spec.json'));
+    const defaults = Object.fromEntries(built.settings.map(s => [s.key, s.default]));
+    assert.strictEqual(defaults.enabled, false);
+    assert.strictEqual(defaults.screen, 'centre');
+    assert.strictEqual(defaults.hideDelay, 2);
+    assert.strictEqual(defaults.blindSpot, false);
     assert.strictEqual(spec.requires[tool.id], tool.version);
     assert.strictEqual(repo.tools[0].id, tool.id);
     assert.deepStrictEqual(Object.keys(tool.requires).sort(), ['cluster-render', 'idrive7-renderd']);

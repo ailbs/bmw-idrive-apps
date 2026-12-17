@@ -42,13 +42,13 @@
   ],
   "settings": [
     { "key": "enabled", "type": "bool", "label": "Show side camera", "default": false },
-    { "key": "screen", "type": "choice", "label": "Camera display", "default": "cluster",
+    { "key": "screen", "type": "choice", "label": "Camera display", "default": "centre",
       "options": [["cluster", "Instrument cluster"], ["centre", "Centre screen"]] },
     { "key": "centreCorner", "type": "choice", "label": "Window position", "default": "topLeft",
       "when": { "screen": "centre" }, "options": [["topLeft", "Top left"], ["topRight", "Top right"]] },
     { "key": "sides", "type": "choice", "label": "Trigger direction", "default": "both",
       "options": [["both", "Both sides"], ["left", "Left only"], ["right", "Right only"]] },
-    { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 0,
+    { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 2,
       "steps": [0, 1, 2, 3], "unit": "s", "labels": { "0": "Immediately" } },
     { "key": "blindSpot", "type": "bool", "label": "Blind spot warning", "default": false }
   ]

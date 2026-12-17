@@ -138,7 +138,11 @@ module.exports = async function screenTest() {
                 i18n.t('Blind spot warning'), i18n.t(warning),
             ]);
         }
-        checkSummary(off, 'Disabled', 'Instrument cluster', 'Disabled');
+        checkSummary(off, 'Disabled', 'Centre screen', 'Disabled');
+        assert.strictEqual(values.hideDelay, 2);
+        // Exercise switching from the cluster and changing the delay to two seconds.
+        values.screen = 'cluster';
+        values.hideDelay = 0;
         settings.set('enabled', true, 'user');
         const home = page(0, { turn: null, status: 'Ready' });
         checkSummary(home, 'Enabled', 'Instrument cluster', 'Disabled');
