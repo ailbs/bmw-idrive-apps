@@ -6,12 +6,30 @@
 
 The app keeps its settings and shutdown listeners while disabled. Enabling creates one session with fresh indicator, gear, camera and power subscriptions. Disabling withdraws the view immediately, cancels the hide delay, stops the 200 ms check and closes blind spot monitoring and the video link. The camera subscription stays open through any pending client attach and release. A rapid re-enable waits for cleanup before subscribing again.
 
+### Ownership and transitions
+
+[Session](../apps/turn_view_assist/session.js) owns subscriptions and the active [Turn](../apps/turn_view_assist/turn.js). With no turn, the enabled session is idle. A turn represents one continuous signal. Its identity also scopes queued operations and auxiliary samples. Repeated reports of the same direction keep that identity. Changing direction withdraws the old output before preparing the next one. Selecting the same side during a visible closing delay resumes that view.
+
+| Turn phase | Next action |
+| --- | --- |
+| Verifying | Recheck an old parking report once, before opening video. |
+| Checking | Wait for the vehicle, video service and camera client to be ready. |
+| Preparing | Arm reception for the requested side. |
+| Requesting | Wait for the camera to confirm the perspective. |
+| Showing | Send the selected display command. Track actual visibility separately. |
+| Holding | Keep an already visible picture until the configured delay ends. |
+| Blocked | Stop video and polling for this signal. Only a cluster refusal allows switching to the centre display for the same signal. |
+
+Client release belongs to the camera, so a new turn may start checking while an old client finishes detaching. The new turn cannot use the old grant. Errors stay with the operation that failed. A failed idle registration is not retried periodically. The next eligible turn can register its own client. A failed registration for that turn ends its attempt.
+
+### Modules
+
 1. [Indicators](../apps/turn_view_assist/indicators.js) reads the light signal. [Session](../apps/turn_view_assist/session.js) combines it with the selected sides, power, gear, signal availability and camera state. The app starts with the head unit. Side views default to off. Side requests require a valid gear sample. Reverse, an invalid sample or loss of the gear service cancels the current turn.
-2. [Camera](../apps/turn_view_assist/camera.js) attaches an indirect client to ICAM2Proxy. It requests perspective 3 for left or 4 for right. Display starts only after the head unit reports DR_ACTIVE with the requested perspective. The app detaches its own client and never sends a global camera OFF command.
+2. [Camera](../apps/turn_view_assist/camera.js) attaches an indirect client to ICAM2Proxy. It requests perspective 3 for left or 4 for right. Display starts only after the head unit reports DR_ACTIVE with the requested perspective. The app detaches its own client and never sends a global camera OFF command. [Camera state](../apps/turn_view_assist/camera-state.js) combines the two state providers and serializes auxiliary subscriptions.
 3. [Link](../apps/turn_view_assist/link.js) sends the selected display and placement to the [video bridge](../tools/turn-view-assist-service/bridge.js) over `/run/turn-view-assist.sock`. The independent [decoder](../native/README.md) receives the shared AVB stream and returns frames over `/run/turn-view-assist/frames.sock`. It cannot select a camera.
 4. [Frames](../tools/turn-view-assist-service/frames.js) associates each frame with a local request. [Screens](../tools/turn-view-assist-service/screens.js) forwards frames to the cluster or centre renderer. The centre display uses a triple buffer in shared memory. No video is saved to disk.
 
-While enabled and idle, the session listens for vehicle changes and keeps the indirect camera client warm when available. It has no periodic camera read, 200 ms check or video socket. Registration and release completions update the session directly. A failed release schedules a one-shot retry.
+While enabled and idle, the session listens for vehicle changes and keeps the indirect camera client warm when available. It has no periodic camera read, 200 ms check or video socket. Session calls `Camera.standby` to indicate whether to keep the client warm. Camera notifies Session when registration or release completes and schedules a single wake-up three seconds after a failed release. A new turn cancels the wake-up and checks the original deadline on its regular ticks. Shutdown cancels the wake-up before the final release attempt.
 
 An eligible turn opens the video socket and starts the auxiliary watch in parallel. When the primary interface has a getter, the session requests a fresh read before selecting a perspective. A pending older read is discarded and followed by a new read. During a turn or a visible closing delay, the session checks deadlines and renews the video lease every 200 ms and requests the primary state every second. Withdrawal closes the socket and the auxiliary watch. The bridge exits after three seconds without a control client.
 
@@ -23,7 +41,9 @@ Preparation has a separate three-second deadline. Timeout, receiver loss or a pa
 
 ### Camera confirmation
 
-A confirmed RFK or TOPREARVIEW state from either camera interface cancels the current turn. If already known, it prevents the video connection from starting. Returning to idle cannot resume the same signal. Cancelling the signal or changing direction permits a new attempt.
+A confirmed RFK or TOPREARVIEW state from either camera interface cancels the current turn. A primary parking report less than two seconds old is enough to skip a new turn. For older parking reports, the app requests a single fresh primary camera reading when a getter exists. It opens no video connection, auxiliary reader or polling loop during that check. Only an idle reply within three seconds permits the turn to proceed. A missing getter, failed read, timeout or occupied camera skips this turn. Returning to idle or editing the trigger side cannot revive a skipped request. Cancelling the signal or changing direction permits a new attempt.
+
+Kit reports a failed current getter through the optional watch callback `onReadError(field)`. Session forwards the event to the current Turn. Turn handles a failed parking read and its timeout together. A missed periodic reading alone does not end a confirmed view. Replies superseded by a fresh read, a notification, disconnection or shutdown cannot fail the next check. The verification deadline applies only to the old parking report. The video service's initial connection policy and the 45-second signal guard are unchanged.
 
 Only ICAM2Proxy receives camera control requests. For an eligible turn, the app starts a read-only XView3D CurrentState subscription before sending changeState. It waits for setup, availability and a fresh sample. Only a missing installed interface configuration (signals.watch returns missing=true) permits ICAM2Proxy alone. A provider that is starting, disconnected or failing to initialize does not authorize a new request. The signal reader permits one pending getter per field and discards its reply after a newer notification, disconnect or shutdown. The subscription stays active through a live closing delay. Ending or replacing that request invalidates its samples immediately and closes the subscription, even if setup is still in progress. When ICAM2Proxy reports idle, a matching DR_ACTIVE value from XView3D can confirm an existing request. A parking view, a conflicting active perspective or an unknown primary state blocks display. Losing the optional service or missing two one-second polls invalidates its sample. A primary transition from active to idle discards an older active sample. DR_STANDBY alone never confirms a view. A camera that ignores ICAM2Proxy requests remains unsupported.
 
@@ -67,7 +87,7 @@ At timeout the session withdraws the picture and releases its camera request. It
 
 ## Camera confirmation and diagnostics
 
-A successful changeState call acknowledges the call only. If the camera remains idle, the same client can ask for the same side once more after one second. The original three-second confirmation deadline stays in effect. Each available camera interface must report idle again after the first reply, with samples less than two seconds old. A missing XView3D interface leaves ICAM2Proxy as the sole source. The dispatch queue checks eligibility again. An active unexpected perspective (including zero) ends the request. A late matching confirmation cancels a queued retry and permits the original view.
+A successful changeState call acknowledges the call only. If the camera remains idle, the same client can ask for the same side once more after one second. The original three-second confirmation deadline stays in effect. Each available camera interface must report idle again after the first reply, with samples less than two seconds old. A missing XView3D interface leaves ICAM2Proxy as the sole source. The dispatch queue checks eligibility again. An active unexpected perspective (including zero), conflicting camera reports or loss of the original client grant ends the request. A late matching confirmation cancels a queued retry and permits the original view.
 
 The app's rotating log records session transitions and camera call results. In Settings, open QR log to check the sequence. An entry with attempt=2 means the retry returned. Camera confirmation timeout means no matching view was confirmed. No video confirmation means the requested display did not acknowledge visibility in time. On the head unit, compare these entries with the turn-view-assist.service and turn-view-assist-decoder.service journals. The bridge logs decoder connections and the first usable decoded frame each time it opens a display. That frame alone does not establish visibility.
 

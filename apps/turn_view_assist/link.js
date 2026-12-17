@@ -90,4 +90,8 @@ class Link {
         this.lamp = '';
     }
 }
-module.exports = { Link };
+function displayCommand(side, target) {
+    if (target === 'cluster') return side === 'left' ? 'CL' : 'CR';
+    return target === 'topLeft' ? 'HL' : 'HR';
+}
+module.exports = { Link, displayCommand };

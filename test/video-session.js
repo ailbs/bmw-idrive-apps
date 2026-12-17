@@ -61,6 +61,9 @@ async function drive(background, screen, scenario) {
                     }
                     if (!valid()) return;
                     calls.push(method);
+                    if (attempts === 1 && scenario === 'retryConflict') {
+                        await new Promise(resolve => { dispatch = resolve; });
+                    }
                     if (attempts === 2 && scenario === 'retrySuccess')
                         setImmediate(() => events.currentState(args.desiredState));
                     return;
@@ -157,6 +160,21 @@ async function drive(background, screen, scenario) {
             assert.deepStrictEqual(calls, original);
             await step(); // only XView3D refreshed
             assert.deepStrictEqual(calls, original);
+            if (scenario === 'retryConflict') {
+                // The first call is in flight when the two providers disagree.
+                events.currentState({ application: 'DR_ACTIVE', perspective: 3 });
+                events.CurrentState({ application: 'DR_ACTIVE', perspective: 4 });
+                dispatch();
+                await flush();
+                await advance(6);
+                events.currentState(idle);
+                events.CurrentState(idle);
+                turn(7);
+                await advance(6, true);
+                assert.deepStrictEqual(calls, original.concat('clientDetach'));
+                assert.strictEqual(route.command, '0');
+                return;
+            }
             if (scenario === 'retryZero') {
                 events.currentState({ application: 'DR_ACTIVE', perspective: 0 });
                 await advance(20);
@@ -213,6 +231,27 @@ async function drive(background, screen, scenario) {
         } else {
             await advance(2, true);
             assert.strictEqual(session.snapshot().status, 'Live video');
+            if (scenario === 'sameSideResume') {
+                turn(0);
+                assert.strictEqual(session.snapshot().status, 'Closing soon');
+                const id = route.request;
+                turn(7);
+                await advance(12, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.strictEqual(route.request, id);
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                return;
+            }
+            if (scenario === 'longSignal') {
+                while (now - start < 45000) await step(true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                await step(true);
+                assert.strictEqual(session.snapshot().turn, null);
+                assert.strictEqual(route.command, '0');
+                assert.strictEqual(calls.filter(c => c === 'changeState').length, 1);
+                assert(calls.includes('clientDetach'));
+                return;
+            }
             await advance(3);
             assert.strictEqual(route.screen, null);
             if (scenario === 'parking') {
@@ -295,9 +334,9 @@ module.exports = async function videoSession(root) {
     const failures = [];
     const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
             'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
-            'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
+            'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
-            'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero'];
+            'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero', 'retryConflict'];
     for (const screen of ['cluster', 'centre']) {
         for (const scenario of scenarios) {
             try { await drive(background, screen, scenario); }

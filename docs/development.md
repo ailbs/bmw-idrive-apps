@@ -15,6 +15,18 @@ The first command builds an offline preview, checks the camera session, video ro
 
 For documentation updates, copy the overview, settings and about previews for each language from `dist/preview-<language>[-<page>].png` to `docs/images/<page>-<language>.png`. Keep both READMEs in sync.
 
+## Driving scenarios
+
+Run `npm test` against the staged application. These tests simulate vehicle events and display acknowledgements. They do not replace the parked checks below.
+
+| Scenarios | Regression coverage |
+| --- | --- |
+| Cold video connection, early and late warm-up failures, failed registration followed by a new turn, missing parking exit, cancellation, parking and live read errors | [Driving](../test/driving.js) |
+| Disabled boot, rapid enable cycles, idle resource counts, release retry and shutdown, delayed hide, reverse and parking check deadlines | [Enable cycles](../test/enable-cycle.js) |
+| Real Kit queue, cancellation at dispatch, late replies, client release, sleep and shutdown | [Lifecycle](../test/lifecycle.js) |
+| Both displays, cold decoder preparation, view conflicts, interrupted streams, side switches, deadlines and retries | [Video sessions](../test/video-session.js) |
+| Menu controls, display placement, session routing, languages and packaging | [Application](../test/run.js) and [screens](../test/screens.js) |
+
 ## Localisation
 
 Use English display strings in the app. Edit [zh-CN.tsv](../kit/runtime/locales/zh-CN.tsv), run `python3 kit/tools/sync_locales.py` and commit the generated JSON together with its TSV. Run `npm test` to check glyph coverage and switching. Keep protocol identifiers and stored values unchanged.

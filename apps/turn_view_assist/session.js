@@ -1,13 +1,15 @@
 'use strict';
 const { turnOf } = require('./indicators');
-const { Camera, mode, cameraState, isParkingView } = require('./camera');
+const { Camera } = require('./camera');
+const { CameraState, mode } = require('./camera-state');
+const { Turn } = require('./turn');
 const { decode } = require('./blindspot/decoder');
 const { createMonitor } = require('./blindspot');
 const { Link } = require('./link');
 const { selectionOf } = require('./kit/car');
 const { watchPower } = require('./kit/condition');
 
-const VIDEO_TIMEOUT_MS = 3000;
+const BLOCKED_STATUS = { cluster: 'Cluster display unavailable', parking: 'Camera in use', camera: 'Camera unavailable' };
 const ICAM = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 // The app owns the settings and lifecycle listeners. Each enabled period owns
 // its own vehicle connections, timers and camera state.
@@ -61,270 +63,172 @@ async function background(ctx, link) {
 function startSession({ signals, settings, log }, link, panic) {
     if (!link) link = new Link(log, refresh, refresh);
     const blindSpot = createMonitor(signals, link, log);
-    let primary, primaryAt = 0, deniedSide = null, waitingForLight = false;
-    let video = null, blockedSide = null;
-    let xview = null, viewTask = Promise.resolve();
-    let turn = null, since = 0, reverse, power = true, stopped = false;
-    const watches = [];
-    log.info('Session start enabled=' + settings.get('enabled') + ' display=' + settings.get('screen'));
-    let lastStage;
-    const describe = v => v ? v.application + (v.perspective === undefined ? '' : '/' + v.perspective) : '-';
+    const samples = new CameraState(signals, log, refresh);
     const camera = new Camera((method, args, valid) => {
-        // Availability, link state and sample age can change without a notification.
-        const canDispatch = valid && (() => {
-            refresh();
-            return valid();
-        });
+        // Re-evaluate subscriptions, deadlines and ownership at actual dispatch.
+        const canDispatch = valid && (() => { refresh(); return valid(); });
         return signals.call(icam.proxy, method, args, 2500, undefined, canDispatch);
-    }, command => link.send(command), log, side => link.prepare(side));
-    let status = 'Off', hold = null;
-    let monitoring = null, nextRead = 0, awaitingPrimary = false;
-    function monitor(side, now) {
-        if (side === monitoring) return;
-        const wasActive = !!monitoring;
-        monitoring = side;
-        awaitingPrimary = !!(side && icam.refresh);
-        if (awaitingPrimary) {
-            nextRead = now + 1000;
-            icam.refresh({ fresh: true });
-        }
-        if (wasActive !== !!side) link.tick(!!side, now);
+    }, log);
+    let icam, light, gear, lifecycle;
+    let stopped = false, power = true, reverse, waitingForLight = false;
+    let signalSide = null, since = 0, current = null;
+    let timer, lastStage, status = 'Off';
+    log.info('Session start enabled=true display=' + settings.get('screen'));
+
+    function finish() {
+        if (current) current.withdraw();
+        current = null;
     }
-    // Keep the auxiliary reader only for this request. Invalidate its callbacks
-    // immediately, even when watch() is still starting up during a side switch.
-    function watchSide(side) {
-        if (side === (xview && xview.side)) return;
-        const previous = xview;
-        const next = side ? { side } : null;
-        xview = next;
-        viewTask = viewTask.then(async () => {
-            if (previous && previous.sub) await previous.sub.shutdown();
-            if (!next || next !== xview) return;
-            next.sub = await signals.watch('de.bmw.dass.XView3D', '1', { CurrentState(v) {
-                if (next !== xview) return;
-                next.disconnected = false;
-                next.state = v;
-                next.at = Date.now();
-                if (next.sub) refresh();
-            } }, log, { pollMs: 1000, onDisconnect() {
-                if (next !== xview) return;
-                next.state = null;
-                next.disconnected = true;
-                if (next.sub) refresh();
-            } });
-            if (next === xview) refresh();
-        });
-    }
-    function endHold() {
-        if (!hold) return;
-        clearTimeout(hold.timer);
-        hold = null;
-    }
-    function signal(v) {
+    function signal(value) {
         if (stopped) return;
         waitingForLight = false;
-        const next = turnOf(v);
-        if (next !== blockedSide) blockedSide = null;
-        if (next !== turn) {
-            endHold();
-            const seconds = settings.get('hideDelay');
-            // Only continue an already visible feed. Never open a camera after cancellation.
-            if (!next && turn && turn !== 'both' && camera.output !== '0' &&
-                link.status === 'visible' && seconds > 0) {
-                hold = { side: turn, timer: setTimeout(() => { hold = null; refresh(); }, seconds * 1000) };
-            }
+        const next = turnOf(value);
+        if (next !== signalSide) {
             since = Date.now();
-            turn = next;
+            signalSide = next;
+            if (current && !next) {
+                const retained = current;
+                if (!current.hold(settings.get('hideDelay'), () => {
+                    if (current === retained) { finish(); refresh(); }
+                })) finish();
+            } else if (current && current.side === next && current.phase === 'holding') {
+                current.resume();
+            }
         }
         refresh();
     }
+    function selectTurn(side, now, target) {
+        if (current && current.skipped(signalSide, target)) return;
+        if (current && (current.side !== side || current.phase === 'blocked')) finish();
+        if (!side || current) return;
+        current = new Turn(side, link, log);
+        current.start(samples, icam, now, refresh);
+    }
     function refresh() {
-        if (stopped || !watches.length) return;
+        if (stopped || !icam) return;
         const now = Date.now();
         const enabled = settings.get('enabled') && !panic && power;
         if (!gear.available) reverse = undefined;
-        const online = !waitingForLight && reverse !== undefined && watches.every((s) => s.available);
-        if (!icam.available) primary = null;
-        const ready = ['ready', 'visible', 'clusterFull', 'clusterUnavailable'].includes(link.status);
+        if (!icam.available) samples.receive(null, now);
+        const online = !waitingForLight && reverse !== undefined && gear.available && icam.available && light.available;
+        const allowed = enabled && online && !reverse;
+        if (!allowed || now - since > 45000) {
+            signalSide = null;
+            finish();
+        }
+        if (current && current.phase === 'holding' && !current.visible) finish();
+        const direction = signalSide || (current && current.phase === 'holding' ? current.side : null);
         const sides = settings.get('sides');
-        if (!online || !enabled || reverse || now - since > 45000) {
-            turn = null;
-            endHold();
-        }
-        if (hold && link.status !== 'visible') endHold();
-        const direction = hold ? hold.side : turn;
         const side = direction !== 'both' && (sides === 'both' || sides === direction) ? direction : null;
-        const screen = settings.get('screen');
-        // Withdrawing video makes the bridge ready again. Do not reopen the
-        // refused display on that acknowledgement during the same signal.
-        if (screen !== 'cluster' || side !== deniedSide) deniedSide = null;
-        if (screen === 'cluster' && side === camera.request && camera.output[0] === 'C' &&
-            link.status === 'clusterUnavailable') deniedSide = side;
+        const target = settings.get('screen') === 'centre' ? settings.get('centreCorner') : 'cluster';
+        selectTurn(side, now, target);
 
-        const target = screen === 'centre' ? settings.get('centreCorner') : 'cluster';
-        // Reconnecting a service must not restart the same turn's timeout.
-        if (video && (video.side !== side || video.target !== target || deniedSide)) video = null;
-        if (video) {
-            // Capacity refusal means frames are arriving. Allow the renderer's five-second retry.
-            if (link.status === 'clusterFull') video.deadline = now + VIDEO_TIMEOUT_MS;
-            else if (video.deadline !== null && now >= video.deadline) {
-                blockedSide = side;
-                video = null;
-                log.warn('No video confirmation within ' + VIDEO_TIMEOUT_MS + ' ms: ' + side + ' ' + target + ' service=' + link.status);
-            } else if (link.status === 'visible') video.deadline = null;
-            else if (video.deadline === null) video.deadline = now + VIDEO_TIMEOUT_MS;
+        const sample = samples.snapshot(current, now);
+        if (current && current.running) {
+            if (!timer) link.tick(true, now);
+            current.update(camera, sample, target, now);
+            // A takeover during delayed hide belongs to the completed signal.
+            if (!signalSide && !current.visible) finish();
         }
-        // Preparation belongs to the indicator, not the lifetime of a socket.
-        // The camera confirmation deadline takes over once changeState is queued.
-        const preparing = camera.preparation && camera.preparation.side === side;
-        if (preparing && !ready) {
-            blockedSide = side;
-            log.warn('Video preparation interrupted ' + side + ' service=' + link.status);
-        } else if (preparing && !camera.request && now - camera.preparation.start >= VIDEO_TIMEOUT_MS) {
-            blockedSide = side;
-            log.warn('Video preparation timeout ' + side + ' after ' + VIDEO_TIMEOUT_MS + ' ms');
+        const active = current && current.running ? current : null;
+        if (!active) camera.standby(!current && allowed && mode(sample.state) === 'idle', now, refresh);
+        samples.watch(active);
+        schedule(active);
+        blindSpot.select(settings.get('blindSpot') && active && active.visible ? active.side : null);
+        report(enabled, online, sample, target);
+    }
+
+    function schedule(active) {
+        if (active) {
+            if (!timer) timer = setInterval(tick, 200);
+            return;
         }
-        // Only a missing interface can skip the check. A configured proxy
-        // may still be starting or reconnecting to an occupied camera.
-        const sub = xview && xview.side === side && xview.sub;
-        if (sub && (!sub.available || now - xview.at >= 2000)) xview.state = null;
-        const secondary = sub && xview.state;
-        const state = cameraState(primary, secondary);
-        // A parking view owns this turn even if it closes before the signal ends.
-        const parking = isParkingView(primary) || isParkingView(secondary);
-        if (side && parking) blockedSide = side;
-        const eligible = enabled && online && !reverse && !deniedSide && !blockedSide;
-        if (eligible && side) monitor(side, now);
-        // An intentionally disconnected video bridge must not release a warm client.
-        const allowed = eligible && (ready || (!camera.request && !camera.preparation));
-        const checked = !awaitingPrimary && !!(sub && (sub.missing || (sub.available && xview.state)));
-        // Keep the reader alive while waiting for its first post-reconnect sample.
-        const reconnecting = xview && xview.side === side && xview.disconnected;
-        // Both providers must have reported again since the first call returned.
-        let sampledAt = 0;
-        if (checked && primary && primary.perspective !== 255 &&
-            (sub.missing || (mode(secondary) === 'idle' && secondary.perspective !== 255))) {
-            sampledAt = sub.missing ? primaryAt : Math.min(primaryAt, xview.at);
-        }
-        camera.update(allowed && !reconnecting, ready ? side : null, target, state, now, checked, sampledAt);
-        if (side && camera.failed) blockedSide = side;
-        if (camera.failed) video = null;
-        if (!video && camera.output !== '0') video = { side, target, deadline: now + VIDEO_TIMEOUT_MS };
-        if (hold && camera.output === '0') {
-            // The indicator is already off. A takeover ends only the retained view.
-            endHold();
-            blockedSide = null;
-        }
-        if (!eligible || !side || (!turn && !hold) || camera.failed) monitor(null, now);
-        watchSide(allowed ? monitoring : null);
-        schedule();
-        blindSpot.select(settings.get('blindSpot') && camera.output !== '0' &&
-            link.status === 'visible' ? side : null);
-        const cluster = camera.output[0] === 'C';
-        status = !enabled ? 'Off' : !online ? 'Vehicle signal unavailable' : reverse ? 'Reverse gear' :
-            parking && side ? 'Camera in use' : deniedSide ? 'Cluster display unavailable' :
-            monitoring && !ready ? 'Waiting for video service' : blockedSide || camera.failed ? 'Camera unavailable' :
-            turn === 'both' ? 'Hazard lights' : mode(state) === 'busy' ||
-            (mode(state) === 'active' && !camera.request) ? 'Camera in use' :
-            cluster && link.status === 'clusterFull' ? 'Cluster video busy' :
-            hold ? 'Closing soon' : camera.output !== '0' && link.status === 'visible' ? 'Live video' :
-            side || camera.cookie === null ? 'Waiting for camera' : 'Ready';
-        // Log transitions, never heartbeat ticks, image data or client cookies.
-        const stage = status + ' side=' + (side || '-') + ' display=' + target +
-            ' output=' + camera.output + ' service=' + link.status +
-            (online ? '' : ' icamUp=' + icam.available + ' lightUp=' + (light.available && !waitingForLight) +
-                ' gearUp=' + (gear.available && reverse !== undefined)) +
-            (side && allowed && !camera.failed && !checked ? ' awaiting=XView3D' : '');
-        if (stage !== lastStage) {
-            lastStage = stage;
-            log.info('Session ' + stage + ' icam=' + describe(primary) + ' xv=' +
-                (sub && sub.missing ? 'missing' : describe(secondary)) +
-                ' attached=' + (camera.cookie !== null) + ' request=' + (camera.request || '-'));
+        if (timer) {
+            clearInterval(timer);
+            timer = null;
+            link.tick(false);
         }
     }
-    let icam, light, gear, lifecycle, timer, observed, retryRelease;
+    function tick() {
+        if (stopped || !timer) return;
+        refresh();
+        if (timer) current.poll(icam, Date.now());
+    }
+    function change(key) {
+        const moving = key === 'screen' || (key === 'centreCorner' && settings.get('screen') === 'centre');
+        if ((key === 'hideDelay' || moving) && current && current.phase === 'holding') finish();
+        refresh();
+    }
+    function describeStatus(enabled, online, state) {
+        if (!enabled) return 'Off';
+        if (!online) return 'Vehicle signal unavailable';
+        if (reverse) return 'Reverse gear';
+        if (current && current.reason) return BLOCKED_STATUS[current.reason];
+        if (signalSide === 'both') return 'Hazard lights';
+        if (mode(state) === 'busy' || (mode(state) === 'active' && !camera.requestedSide)) return 'Camera in use';
+        if (!current) {
+            if (camera.failed(null)) return 'Camera unavailable';
+            return camera.attached ? 'Ready' : 'Waiting for camera';
+        }
+        if (link.status === 'offline' || link.status === 'waiting') return 'Waiting for video service';
+        if (current.output[0] === 'C' && link.status === 'clusterFull') return 'Cluster video busy';
+        if (current.phase === 'holding') return 'Closing soon';
+        return current.visible ? 'Live video' : 'Waiting for camera';
+    }
+    const describe = v => v ? v.application + (v.perspective === undefined ? '' : '/' + v.perspective) : '-';
+    function report(enabled, online, sample, target) {
+        status = describeStatus(enabled, online, sample.state);
+        const stage = status + ' side=' + (current ? current.side : '-') + ' display=' + target +
+            ' output=' + (current ? current.output : '0') + ' service=' + link.status +
+            (online ? '' : ' icamUp=' + icam.available + ' lightUp=' + (light.available && !waitingForLight) +
+                ' gearUp=' + (gear.available && reverse !== undefined)) +
+            (current && current.running && !sample.checked ? ' awaiting=XView3D' : '');
+        if (stage === lastStage) return;
+        lastStage = stage;
+        log.info('Session ' + stage + ' icam=' + describe(samples.primary) + ' xv=' +
+            (sample.missing ? 'missing' : describe(sample.secondary)) +
+            ' attached=' + camera.attached + ' request=' + (camera.requestedSide || '-'));
+    }
     const ready = Promise.all([
-        signals.watch(ICAM, '1', { currentState(v) {
-            // A prior ECU sample must not prolong a view the proxy just lost.
-            if (xview && mode(primary) === 'active' && mode(v) === 'idle' && mode(xview.state) === 'active') {
-                xview.state = null;
-            }
-            awaitingPrimary = false;
-            primaryAt = Date.now();
-            primary = v;
+        signals.watch(ICAM, '1', { currentState(value) {
+            const now = Date.now();
+            samples.receive(value, now);
+            if (current) current.received(value, now);
             refresh();
-        } }, log, { onDisconnect() { primary = null; refresh(); } }),
+        } }, log, {
+            onDisconnect() { samples.receive(null, Date.now()); refresh(); },
+            onReadError() { if (current) current.onReadError(refresh); },
+        }),
         signals.watch('de.bmw.body.Light', '1', { StatusFunctionsIndicators: signal }, log, {
-            onDisconnect() { waitingForLight = true; turn = null; endHold(); refresh(); },
+            onDisconnect() { waitingForLight = true; refresh(); },
         }),
         signals.watch('de.bmw.infrastructure.VehicleInformation', '1', { DataPowerTrain2(v) {
             const selection = selectionOf(v.statusGearSelectionDrive);
             const next = selection && selection.stage === 'R';
             if (next !== reverse) { reverse = next; refresh(); }
         } }, log, { onDisconnect() { reverse = undefined; refresh(); } }),
-        watchPower(signals, log, (on) => { power = on; refresh(); }),
+        watchPower(signals, log, on => { power = on; refresh(); }),
     ]).then(subscriptions => {
         [icam, light, gear, lifecycle] = subscriptions;
-        watches.push(icam, light, gear);
-        if (stopped) return;
         refresh();
     });
-    function change(key) {
-        const moving = key === 'screen' || (key === 'centreCorner' && settings.get('screen') === 'centre');
-        if (key === 'hideDelay' || moving) endHold();
-        refresh();
-    }
-    function schedule() {
-        clearTimeout(retryRelease);
-        if (monitoring) {
-            if (!timer) timer = setInterval(tick, 200);
-            return;
-        }
-        clearInterval(timer);
-        timer = null;
-        // Idle has no heartbeat. Finish warm-up and any late release on completion.
-        if (camera.pending) {
-            if (observed === camera.pending) return;
-            const releasing = camera.retiring;
-            observed = camera.pending;
-            observed.then(() => {
-                if (!monitoring && (releasing || camera.cookie !== null || camera.failed)) refresh();
-            });
-        } else if (camera.releaseFailed) {
-            retryRelease = setTimeout(refresh, camera.releaseFailed - Date.now());
-        }
-    }
-    function tick() {
-        if (stopped || !timer) return;
-        refresh();
-        if (!monitoring) return;
-        const now = Date.now();
-        if (icam.refresh && now >= nextRead) {
-            nextRead = now + 1000;
-            icam.refresh();
-        }
-        link.tick(true, now);
-    }
     async function stop() {
-        // Withdraw the picture synchronously on disable, including a delayed hide.
-        if (!settings.get('enabled')) refresh();
         stopped = true;
+        finish();
         clearInterval(timer);
-        clearTimeout(retryRelease);
-        endHold();
-        watchSide(null);
+        const auxiliary = samples.watch(null);
         const closing = blindSpot.close();
         link.tick(false);
         const release = camera.shutdown();
         await ready;
-        // The ICAM proxy must remain usable through any late attach and detach.
-        await Promise.all([closing, viewTask, release.then(() => icam.shutdown()),
+        // Keep the proxy alive until a late registration has also been released.
+        await Promise.all([closing, auxiliary, release.then(() => icam.shutdown()),
             light.shutdown(), gear.shutdown(), lifecycle && lifecycle.shutdown()]);
     }
     return {
         ready, change, stop,
         setPanic(on) { panic = on; refresh(); },
-        snapshot: () => ({ turn, status, blindSpot: blindSpot.current }),
+        snapshot: () => ({ turn: signalSide, status, blindSpot: blindSpot.current }),
     };
 }
 module.exports = { background };

@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const EventEmitter = require('events');
 const appRoot = path.resolve('dist/turn_view_assist/source/javascript');
-const { Camera, cameraState } = require(path.join(appRoot, 'camera'));
+const { Camera } = require(path.join(appRoot, 'camera'));
+const { cameraState } = require(path.join(appRoot, 'camera-state'));
+const driveCamera = require('./drive-camera');
 const { background } = require(path.join(appRoot, 'session'));
 const { turnOf } = require(path.join(appRoot, 'indicators'));
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
@@ -28,11 +30,12 @@ async function cameraTest() {
     assert.deepStrictEqual(cameraState(active(3), idle), active(3));
     assert.deepStrictEqual(cameraState(idle, active(4)), active(4));
     const calls = [], commands = [];
-    const camera = new Camera(async (name, args) => { calls.push([name, args]); return { cookie: 42 }; },
-        (cmd) => commands.push(cmd), console, () => true);
+    const { camera, update } = driveCamera(appRoot, async (name, args) => { calls.push([name, args]); return { cookie: 42 }; },
+        (cmd) => commands.push(cmd), console);
     async function step(side, state, screen = 'cluster', time = 10) {
-        camera.update(true, side, screen, state, time);
+        const turn = update(side, state, screen, time);
         await camera.pending;
+        return turn;
     }
     for (const busy of [undefined, { application: 'TOPREARVIEW' }, active(7), { application: 60 }]) await step('left', busy);
     assert.strictEqual(calls.length, 0);
@@ -54,23 +57,23 @@ async function cameraTest() {
     assert.deepStrictEqual(calls[5], ['clientDetach', { cookie: 42 }]);
     await step(null, idle);
     await step('left', idle);
-    await step('left', active(4));
+    const wrong = await step('left', active(4));
     assert.deepStrictEqual(commands.slice(5), ['0']); // Cancel preparation on the wrong side.
-    assert.strictEqual(camera.output, '0');
+    assert.strictEqual(wrong.output, '0');
     await step(null, idle);
     await step('left', idle);
-    await step('left', idle, 'cluster', 3050);
-    assert.strictEqual(camera.failed, true);
+    const expired = await step('left', idle, 'cluster', 3050);
+    assert.strictEqual(expired.phase, 'blocked');
     assert.strictEqual(camera.cookie, null);
 
     let resolve;
     const race = new Camera((method) => method === 'clientAttach' ? new Promise((r) => { resolve = r; }) :
-        Promise.resolve(calls.push(method)), assert.fail, console, assert.fail);
-    race.update(true, 'left', 'cluster', idle, 0);
-    race.update(false, null, 'cluster', idle, 1);
+        Promise.resolve(calls.push(method)), console);
+    race.maintain(null, true, 0);
+    race.maintain(null, false, 1);
     resolve(0);
     await race.pending;
-    race.update(false, null, 'cluster', idle, 2);
+    race.maintain(null, false, 2);
     await race.pending;
     assert.strictEqual(calls.pop(), 'clientDetach');
     assert.strictEqual(race.cookie, null);
@@ -80,12 +83,12 @@ async function switchTest(target) {
     for (const [from, to, first, next] of [['left', 'right', 3, 4], ['right', 'left', 4, 3]]) {
         let release;
         const requests = [], commands = [];
-        const camera = new Camera(async (method, args) => {
+        const { camera, update: drive } = driveCamera(appRoot, async (method, args) => {
             if (method === 'clientDetach') return new Promise(resolve => { release = resolve; });
             if (method === 'changeState') requests.push(args.desiredState.perspective);
             return 42;
-        }, c => commands.push(c), console, () => true);
-        const update = (side, state) => camera.update(true, side, target, state, 100);
+        }, c => commands.push(c), console);
+        const update = (side, state) => drive(side, state, target, 100);
         update(null, idle);
         await camera.pending;
         update(from, idle);
@@ -731,6 +734,11 @@ function packaging() {
     assert.deepStrictEqual(Object.keys(repo.tools[0].texts), ['zh-CN']);
     assert.strictEqual(spec.texts['zh-CN'].title, '转向辅助');
     assert.strictEqual(repo.tools[0].texts['zh-CN'].title, '转向辅助视频服务');
+    for (const name of ['session', 'turn', 'camera', 'camera-state', 'link']) {
+        const file = name + '.js';
+        assert.strictEqual(fs.readFileSync(path.join(appRoot, file), 'utf8'),
+            fs.readFileSync(path.join('apps/turn_view_assist', file), 'utf8'));
+    }
     assert.strictEqual(fs.readFileSync(path.join(appRoot, 'app.js'), 'utf8'),
         fs.readFileSync('apps/turn_view_assist/main.js', 'utf8'));
     for (const file of ['LICENSE', 'NOTICE', 'kit/fonts/UFL-Ubuntu.txt', 'kit/fonts/OFL-NotoSansSC.txt']) {
@@ -753,6 +761,7 @@ function packaging() {
     await require('./diagnostic-timing')(appRoot);
     await require('./lifecycle')(appRoot);
     await require('./enable-cycle')(appRoot);
+    await require('./driving')(appRoot);
     await require('./video-session')(appRoot);
     await delayTest();
     frameTest();

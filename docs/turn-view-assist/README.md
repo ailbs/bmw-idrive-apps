@@ -54,7 +54,7 @@ You need a BMW iDrive 7 MGU with factory Surround View and access to both indivi
 
 For the instrument cluster, set **Instrument cluster → Central display area → Map view**. Check both edges of the picture while parked. Gauges can cover additional details.
 
-If the factory reversing or surround view is active when you signal, the app skips that turn. Signal again after the parking view closes to request a side view.
+Factory reversing and surround views take priority. If the last parking report is out of date when you signal, the app checks the camera again. If it is still in use or the check fails, the app skips that turn. Signal again after the parking view closes.
 
 The video receiver has three seconds to get ready before the app requests a camera view. A timeout, service interruption or parking takeover during preparation ends that attempt, even if the service reconnects. If no picture appears within three seconds of camera confirmation, or a picture disappears for three seconds, the app releases the camera. Reconnecting the video service does not restart the timer. Cancel the turn signal and activate it again to retry.
 

@@ -73,6 +73,7 @@ const watching = (iface) => watched.get(iface) || 0;
  * Build a proxy and subscribe to fields. handlers = { fieldName: fn(value) }.
  * Also does an initial getValue() for fields that have a getter, so values
  * show up without waiting for the next change.
+ * opts.onReadError(field): notify the caller when a current getter fails.
  * opts.onDisconnect(): invalidate cached samples synchronously when the provider goes away.
  * sub.refresh(), when a getter exists, requests an immediate read. With fresh: true
  * an older in-flight getter is discarded and followed by a new read, without overlap.
@@ -112,6 +113,7 @@ async function watch(iface, instance, handlers, log, opts) {
                     reads.delete(f);
                     if (read.superseded) setImmediate(fetchAll);
                     else if (ok) receive(f, value);
+                    else if (opts && opts.onReadError) opts.onReadError(f);
                 };
                 p.getValue(f, 3000).then(v => finish(true, v), () => finish(false));
             }

@@ -119,8 +119,20 @@ module.exports = async function enableCycle(root) {
 
 async function standby(background, timers) {
     const clock = Date.now;
-    let now = clock(), beats = 0, connected = false, readers = 0;
+    const timeout = global.setTimeout, cancel = global.clearTimeout;
+    const alarms = new Set(), releases = [];
+    let change;
+    let now = clock(), beats = 0, connected = false, readers = 0, client = 0, failRelease = false;
     const events = {}, reads = [], calls = [];
+    async function advance(ms) {
+        now += ms;
+        for (const alarm of alarms) {
+            if (alarm.at > now) continue;
+            alarms.delete(alarm);
+            alarm.fn();
+        }
+        await flush();
+    }
     const idle = { application: 'OFF' };
     const settings = { enabled: true, sides: 'left', screen: 'cluster', hideDelay: 2 };
     const link = {
@@ -148,11 +160,18 @@ async function standby(background, timers) {
             }
             return { available: true, shutdown() {} };
         },
-        async call(proxy, method) { calls.push(method); return 42; },
+        async call(proxy, method, args) {
+            calls.push(method);
+            if (method === 'clientAttach') return ++client;
+            if (method === 'clientDetach') {
+                releases.push(args.cookie);
+                if (failRelease) { failRelease = false; throw new Error('transient'); }
+            }
+        },
     };
     const session = await background({
         signals, app: new EventEmitter(), onPanic() {}, log: console,
-        settings: { get: k => settings[k], onChange() {} },
+        settings: { get: k => settings[k], onChange(fn) { change = fn; } },
     }, link);
     const gear = value => events.DataPowerTrain2({ statusGearSelectionDrive: value });
     const turn = events.StatusFunctionsIndicators;
@@ -163,10 +182,33 @@ async function standby(background, timers) {
     };
     try {
         Date.now = () => now;
+        global.setTimeout = (fn, ms) => {
+            const alarm = { fn, at: now + ms };
+            alarms.add(alarm);
+            return alarm;
+        };
+        global.clearTimeout = id => alarms.delete(id);
         gear('P');
         events.currentState(idle);
         await flush();
         assert.strictEqual(session.snapshot().status, 'Ready');
+        // A failed release must finish once, even with no more vehicle events.
+        failRelease = true;
+        gear('R');
+        await flush();
+        await advance(500);
+        gear('P');
+        await advance(2499);
+        quiet();
+        assert.strictEqual(alarms.size, 1);
+        assert.deepStrictEqual(releases, [1]);
+        assert.strictEqual(client, 1);
+        await advance(1);
+        quiet();
+        assert.deepStrictEqual(releases, [1, 1]);
+        assert.strictEqual(client, 2);
+        assert.strictEqual(session.snapshot().status, 'Ready');
+        assert.strictEqual(alarms.size, 0);
         for (const application of ['RFK', 'TOPREARVIEW']) {
             events.currentState({ application });
             turn(7);
@@ -241,9 +283,65 @@ async function standby(background, timers) {
         turn(0);
         await flush();
         quiet();
-        console.log('OK: idle, cold video start, fresh camera read, active polling, hold and reverse cleanup');
+        // An unresponsive parking check must not reopen video on a late OFF.
+        events.currentState({ application: 'RFK' });
+        await flush();
+        now += 10000;
+        const before = reads.length;
+        turn(7);
+        await flush();
+        quiet();
+        assert.strictEqual(reads.length, before + 1, 'verify an old parking report exactly once');
+        now += 3100;
+        events.currentState(idle);
+        turn(7);
+        await flush();
+        quiet();
+        assert.strictEqual(reads.length, before + 1);
+        turn(0);
+        turn(7);
+        assert(connected, 'new turn after a timed out parking check');
+        turn(0);
+        await flush();
+        quiet();
+        // Timeout without a reply must end verification without a polling loop.
+        events.currentState({ application: 'RFK' });
+        await flush();
+        now += 10000;
+        const initialReads = reads.length;
+        turn(7);
+        assert.strictEqual(alarms.size, 1);
+        await advance(2999);
+        assert.strictEqual(alarms.size, 1);
+        await advance(1);
+        assert.strictEqual(alarms.size, 0);
+        quiet();
+        // A timed-out turn stays blocked even if its trigger setting changes
+        // before the first camera reply. A still-pending check would restart.
+        settings.sides = 'right'; change('sides');
+        settings.sides = 'left'; change('sides');
+        assert.strictEqual(reads.length, initialReads + 1);
+        assert.strictEqual(alarms.size, 0);
+        assert.strictEqual(session.snapshot().status, 'Camera in use');
+        events.currentState(idle);
+        assert.strictEqual(session.snapshot().status, 'Camera in use');
+        quiet();
+        turn(0);
+        await flush();
+        failRelease = true;
+        gear('R');
+        await flush();
+        assert.strictEqual(alarms.size, 1);
+        const count = releases.length;
+        await session.stop();
+        assert.strictEqual(alarms.size, 0, 'shutdown cancels the pending retry');
+        await advance(3000);
+        assert.strictEqual(releases.length, count + 1, 'only the final detach on shutdown');
+        console.log('OK: standby release retry, parking timeout, cold video start, polling, hold and reverse cleanup');
     } finally {
         Date.now = clock;
+        global.setTimeout = timeout;
+        global.clearTimeout = cancel;
         await session.stop();
     }
 }

@@ -10,14 +10,14 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 // Run the bundled reader with the native proxy boundary simulated. The getter
 // may complete after a notification, a disconnect or a complete shutdown.
 async function readerTest(kit) {
-    let notify, availability, poll, losses = 0;
+    let notify, availability, poll, losses = 0, failRead;
     const reads = [], values = [];
     const proxy = {
         async init() {},
         isAvailable: () => true,
         subscribeToAvailability(fn) { availability = fn; },
         subscribe({ onReceive }) { notify = onReceive; },
-        getValue() { return new Promise(resolve => reads.push(resolve)); },
+        getValue() { return new Promise((resolve, reject) => { reads.push(resolve); failRead = reject; }); },
     };
     const modules = {
         path, someip: { buildProxy: async () => proxy },
@@ -33,7 +33,10 @@ async function readerTest(kit) {
     const { watch } = context.module.exports;
     assert((await watch('missing', '1', {})).missing);
     assert(!(await watch('broken', '1', {})).missing);
-    const sub = await watch('XView3D', '1', { CurrentState: v => values.push(v) }, console, { pollMs: 1000, onDisconnect() { losses++; } });
+    const errors = [];
+    const sub = await watch('XView3D', '1', { CurrentState: v => values.push(v) }, console, {
+        pollMs: 1000, onDisconnect() { losses++; }, onReadError(field) { errors.push(field); },
+    });
     notify('RFK');
     reads.shift()('OFF');
     await flush();
@@ -59,6 +62,12 @@ async function readerTest(kit) {
     await flush();
     assert.strictEqual(reads.length, 1);
     assert.deepStrictEqual(values, ['RFK', 'DR_ACTIVE']);
+    reads.shift();
+    failRead(new Error('read failed'));
+    await flush();
+    assert.deepStrictEqual(errors, ['CurrentState']);
+    sub.refresh();
+    await flush();
     await sub.shutdown();
     reads.shift()('OFF');
     notify('RFK');
@@ -141,7 +150,7 @@ module.exports = async function lifecycleTest(root) {
 
     const causes = ['reverse', 'invalid', 'hazards', 'opposite', 'panic', 'disable', 'sleep', 'shutdown', 'parking'];
     const kit = require(path.join(root, 'kit/signals'));
-    await queueRecovery(require(path.join(root, 'camera')).Camera, kit);
+    await queueRecovery(root, kit);
     for (const screen of ['cluster', 'centre']) await frameTimeout(background, screen);
     let total = 0;
     for (const operation of ['clientAttach', 'changeState']) {
@@ -351,7 +360,7 @@ async function queuedRequest(background, kit, operation, cause) {
 
 // A cancelled request cannot authorize a frame. Its replacement may proceed
 // after release, and a late attach reply must still be released on shutdown.
-async function queueRecovery(Camera, kit) {
+async function queueRecovery(root, kit) {
     const sent = [], frames = [], idle = { application: 'OFF' };
     let finishAttach;
     const proxy = { callMethod(method, args) {
@@ -359,9 +368,9 @@ async function queueRecovery(Camera, kit) {
         if (method === 'clientAttach') return new Promise(resolve => { finishAttach = resolve; });
         assert.strictEqual(args.cookie, 42);
     } };
-    const camera = new Camera((method, args, valid) => kit.call(proxy, method, args, 2500, undefined, valid),
-        frame => frames.push(frame), { info() {}, warn: assert.fail }, () => true);
-    const update = (side, state = idle) => camera.update(true, side, 'cluster', state, Date.now());
+    const { camera, update: drive, shutdown } = require('./drive-camera')(root, (method, args, valid) => kit.call(proxy, method, args, 2500, undefined, valid),
+        frame => frames.push(frame), { info() {}, warn: assert.fail });
+    const update = (side, state = idle) => drive(side, state, 'cluster', Date.now());
     async function attach(side) {
         update(side);
         await flush();
@@ -379,13 +388,13 @@ async function queueRecovery(Camera, kit) {
     update('right');
     await camera.pending;
     update('right', { application: 'DR_ACTIVE', perspective: 4 });
-    await camera.shutdown();
+    await shutdown();
     assert.deepStrictEqual(frames, ['0', 'CR', '0']);
     assert.deepStrictEqual(sent, ['clientAttach', 'clientDetach', 'clientAttach', 4, 'clientDetach']);
 
     update('left');
     await flush();
-    const closing = camera.shutdown();
+    const closing = shutdown();
     finishAttach(42);
     await closing;
     assert.deepStrictEqual(sent.slice(5), ['clientAttach', 'clientDetach']);
