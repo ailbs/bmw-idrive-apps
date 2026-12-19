@@ -9,6 +9,6 @@
     "test:simulator": "node simulator/test.js",
     "preview": "python3 kit/tools/build.py turn_view_assist --preview-only",
     "test:native": "make -C native test",
-    "test": "npm run preview && node test/run.js"
+    "test": "python3 -m unittest discover -s test && npm run preview && node test/run.js"
   }
 }

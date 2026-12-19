@@ -392,7 +392,8 @@ def fit_to_unit(manifest, spec, catalog=None):
     BMW's generator refuses the whole app for one field, method, broadcast or instance its firmware's version of an
     interface doesn't have, or a field asked for with an access it lacks (issue #145: "Requested field
     'statusBattery2' not found in interface CDS", "Requested read for statusBattery2 but no getter available").
-    Of any interface: missing fields, methods, broadcasts and instances go, and a field's r / s / w goes without
+    Resolve inherited fields, methods and events before filtering the requested members. Instance IDs belong to
+    the requested interface. Missing fields, methods, broadcasts and instances go, and a field's r / s / w goes without
     its getter / notifier / setter (the field with none left). An interface the unit lacks altogether goes when
     app.json marks it "_optional" (any other is left for the Store, which drops it, or the installer, which says
     so). An interface left with nothing to use, or with no instance, goes too. Returns {what is missing: what the app loses}, for kit/missing-interfaces.json;
@@ -415,10 +416,17 @@ def fit_to_unit(manifest, spec, catalog=None):
     proxies = manifest['proxies']
     missing = {}
 
-    def names(x):
-        if isinstance(x, dict):
-            return set(x)
-        return {e.get('name') for e in (x or []) if isinstance(e, dict)}
+    def members(chain, part):
+        # Child declarations replace the entire parent member, including field access.
+        result = {}
+        for interface in reversed(chain):
+            declared = interface.get(part)
+            if isinstance(declared, dict):
+                result.update(declared)
+            else:
+                # List entries are used for name matching only.
+                result.update((e.get('name'), None) for e in (declared or []) if isinstance(e, dict))
+        return result
 
     for iface in list(signals):
         entry = proxies.get(iface)
@@ -447,10 +455,19 @@ def fit_to_unit(manifest, spec, catalog=None):
                     missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
                     continue
                 entry['instances'] = keep if isinstance(inst, list) else keep[0]
+        # Match MGU Store's SOME/IP lookup. Only members are inherited, never instances.
+        chain = [unit]
+        while chain[-1].get('extends'):
+            parent = chain[-1]['extends']
+            if len(chain) > 20:
+                raise ValueError(f'{iface}: interface inheritance exceeds 20 levels at {parent}')
+            if not isinstance(have.get(parent), dict):
+                raise ValueError(f'{iface}: missing base interface {parent}')
+            chain.append(have[parent])
         # a field's access: r needs its getter, s its notifier, w its setter
+        fields = members(chain, 'fields')
         attrs = entry.get('attributes')
         if isinstance(attrs, dict):
-            fields = unit.get('fields') if isinstance(unit.get('fields'), dict) else {}
             for n, mode in list(attrs.items()):
                 f = fields.get(n)
                 if not isinstance(f, dict) or not isinstance(mode, str):
@@ -468,7 +485,7 @@ def fit_to_unit(manifest, spec, catalog=None):
             asked = entry.get(key)
             if not asked:
                 continue
-            known = names(unit.get(part))
+            known = fields if part == 'fields' else members(chain, part)
             lost = [n for n in asked if n not in known]
             if not lost:
                 continue
