@@ -10,8 +10,8 @@ const driveCamera = require('./drive-camera');
 const { background } = require(path.join(appRoot, 'session'));
 const { turnOf } = require(path.join(appRoot, 'indicators'));
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
-const { Video, centreLayout } = require('../tools/turn-view-assist-service/screens');
-const { receive, W, H, SIZE } = require('../tools/turn-view-assist-service/frames');
+const { centreLayout } = require('../tools/turn-view-assist-service/screens');
+const { receive, CentreFile, CENTRE, SIZE } = require('../tools/turn-view-assist-service/frames');
 const idle = { application: 'OFF' };
 const active = (perspective) => ({ application: 'DR_ACTIVE', perspective });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -544,18 +544,20 @@ function frameTest() {
     assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240, radius: 20 });
     let now = 0;
     const sent = [], events = [];
-    const route = new Route((command) => ({
-        visible: true, frame(data) { sent.push([command, data.length]); }, close() { events.push('closed'); },
+    const route = new Route((command, file) => ({
+        visible: true, frame(data) { sent.push([command, data || file]); }, close() { events.push('closed'); },
     }), () => now);
     const socket = new EventEmitter();
     socket.write = (b) => events.push(b);
     socket.setTimeout = () => {};
     socket.destroy = () => events.push('disconnected');
     const data = (b) => socket.emit('data', b);
-    receive(socket, route);
+    const marker = path.resolve('dist/marker-' + process.pid);
+    const centre = new CentreFile('dist', marker);
+    receive(socket, route, centre);
     data(Buffer.from('SC'));
     assert(!route.ready);
-    data(Buffer.from('02'));
+    data(Buffer.from('04'));
     assert(route.ready);
     const ctl = new EventEmitter();
     ctl.setTimeout = socket.setTimeout;
@@ -565,31 +567,48 @@ function frameTest() {
     ctl.emit('data', Buffer.from('C'));
     ctl.emit('data', Buffer.from('L\nCL\n'));
     assert.strictEqual(events.pop(), 'R');
+    const firstRenewal = events.pop();
     assert.strictEqual(events.pop(), 'R');
-    const msg = Buffer.alloc(SIZE + 4);
-    events.pop().copy(msg);
+    assert.deepStrictEqual(events.pop(), firstRenewal);
+    const msg = firstRenewal.subarray(0, 4);
     assert.strictEqual(msg.readInt32LE(0), 1);
     data(msg);
     assert.strictEqual(sent.length, 0);
     now = 140;
-    for (let i = 0; i < msg.length; i += 6271) data(msg.slice(i, i + 6271));
-    assert.deepStrictEqual(sent, [['CL', SIZE]]);
+    data(msg);
+    assert.deepStrictEqual(sent, [['CL', 'R']]);
     assert.strictEqual(route.select('CL'), 'V');
-    data(msg.slice(0, 100));
+    data(msg.slice(0, 2));
     route.select('HR');
     const right = events.pop();
     assert.strictEqual(events.pop(), 'closed');
     now += 180;
-    data(msg.slice(100)); // completed after the previous 120 ms guard
+    data(msg.slice(2)); // completed after the previous 120 ms guard
     data(msg);            // entire old frame delivered late
     assert.strictEqual(sent.length, 1);
-    const next = Buffer.alloc(SIZE + 4);
-    right.copy(next);
-    data(next);
-    assert.deepStrictEqual(sent[1], ['HR', SIZE]);
+    assert.strictEqual(right.length, 12);
+    assert.strictEqual(right.readUInt32LE(4), process.pid);
+    const file = centre.file;
+    assert.strictEqual(fs.statSync(file).size, 64 + 3 * SIZE);
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o620);
+    assert.strictEqual(fs.readFileSync(marker, 'ascii').trim(), process.pid + '-' + route.request);
+    const header = fs.readFileSync(file);
+    assert.deepStrictEqual(Array.from({length: 7}, (_, i) => header.readUInt32LE(4 * i)),
+        [0x4656474d, 1, 1088, 408, 0, 0, 3]);
+    const next = Buffer.alloc(4);
+    next.writeUInt32LE(CENTRE + right.readInt32LE(0), 0);
+    data(next.slice(0, 1));
+    assert.strictEqual(sent.length, 1);
+    data(next.slice(1));
+    assert.deepStrictEqual(sent[1], ['HR', file]);
     now += 360; route.expire();
     assert.strictEqual(events.pop(), 'closed');
-    now += 300; route.expire();
+    assert(fs.existsSync(file), 'a stall must not unlink the active request');
+    now += 130;
+    data(next);
+    assert.deepStrictEqual(sent.pop(), ['HR', file]);
+    now += 170; route.expire();
+    assert(!fs.existsSync(file) && !fs.existsSync(marker));
     assert.strictEqual(events.pop().readInt32LE(0), 0);
     assert.strictEqual(route.command, '0');
     route.select('CL');
@@ -629,30 +648,37 @@ function frameTest() {
     const bad = new EventEmitter();
     bad.destroy = socket.destroy;
     receive(bad, route);
-    bad.emit('data', Buffer.from('SC00'));
+    bad.emit('data', Buffer.from('BAD!'));
     assert.strictEqual(events.pop(), 'disconnected');
 
-    const file = path.resolve('dist/test-video-' + process.pid);
-    const video = new Video(file);
-    try {
-        const raster = msg.slice(4);
-        const y = W * H;
-        raster.fill(71, 0, y);
-        for (let row = 0; row < H / 2; row++) {
-            raster.fill(80, y + row * W, y + row * W + W / 2);
-            raster.fill(210, y + row * W + W / 2, y + (row + 1) * W);
-        }
-        for (let i = 0; i < 4; i++) video.write(raster);
-        const b = fs.readFileSync(file);
-        assert.strictEqual(b.readUInt32LE(0), 0x4656474d);
-        assert.strictEqual(b.readUInt32LE(16), 4);
-        assert.strictEqual(b.readUInt32LE(20), 1);
-        const base = 64 + SIZE;
-        assert.strictEqual(b[base], 71);
-        assert.strictEqual(b[base + y + y / 4 - 1], 80);
-        assert.strictEqual(b[base + y + y / 4], 210);
-        assert.strictEqual(b[base + SIZE - 1], 210);
-    } finally { video.close(); }
+    // Same corner, opposite camera. Late notices cannot reopen a previous view.
+    const feed = new EventEmitter();
+    feed.write = b => events.push(b);
+    receive(feed, route, centre);
+    feed.emit('data', Buffer.from('SC04'));
+    route.select('HL', 'R2');
+    const old = centre.file;
+    const update = events.pop();
+    assert.strictEqual(update.toString('ascii', 8, 10), 'R2');
+    now += 150;
+    route.select('HL', 'R3');
+    assert.strictEqual(events.pop().readUInt16LE(10), 150);
+    assert.strictEqual(centre.file, old);
+    route.select('PR');
+    assert(!fs.existsSync(old));
+    route.prepared(route.request);
+    route.select('HL');
+    const current = centre.file;
+    assert.notStrictEqual(current, old);
+    now += 150;
+    next.writeUInt32LE(CENTRE + update.readInt32LE(0), 0);
+    feed.emit('data', next);
+    assert(!route.screen);
+    next.writeUInt32LE(CENTRE + route.request, 0);
+    feed.emit('data', next);
+    assert.deepStrictEqual(sent.pop(), ['HL', current]);
+    feed.emit('close');
+    assert(!fs.existsSync(current) && !fs.existsSync(marker));
 }
 const screenTest = require('./screens');
 async function languageTest() {
@@ -725,6 +751,10 @@ function packaging() {
     assert.strictEqual(elf.readUInt32LE(0), 0x464c457f);
     assert.strictEqual(elf.readUInt16LE(18), 62);
     assert(!tool.files.some((f) => f.path.includes('.so')));
+    assert.deepStrictEqual(tool.files.map(f => f.path).filter(f => f.endsWith('.js')).sort(),
+        ['bridge.js', 'frames.js', 'mgu_render_client.js', 'screens.js']);
+    assert(/^SupplementaryGroups=.*\btm_oap_app\b/m.test(unit));
+    assert(elf.includes(Buffer.from('SC04')), 'package needs the matching decoder');
     for (const entry of tool.files.concat(tool.units)) assert(fs.existsSync(path.join(repo.tools[0].path, entry.path || entry.name)));
     const pkg = require(path.join(appRoot, '../package.json'));
     assert.strictEqual(pkg.author, 'ailbs');
@@ -764,6 +794,7 @@ function packaging() {
     await require('./driving')(appRoot);
     await require('./video-session')(appRoot);
     await delayTest();
+    require('./centre')();
     frameTest();
     await require('./cluster')();
     await screenTest();

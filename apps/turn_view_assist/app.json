@@ -8,13 +8,13 @@
       "description": "打转向灯时，仪表盘或中控屏自动显示同侧摄像头画面。需要原厂环视。功能尚在测试中，请先驻车核对左右画面。"
     }
   },
-  "version": "0.2.2",
+  "version": "0.2.3",
   "vendor": "ailbs",
   "license": "MIT",
   "loggingId": "OTVA",
   "mguHmi": ["ID7"],
   "autostart": true,
-  "requires": { "turn-view-assist-service": "0.2.2", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
+  "requires": { "turn-view-assist-service": "0.2.3", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
   "signals": {
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_optional": "read the mirror warning lamps",

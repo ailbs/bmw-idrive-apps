@@ -1,6 +1,8 @@
 mgu_render_client.js is the MIT client from kit/renderd/js (see LICENSE).
-cluster_render_client.js is Robert Nisipeanu's MPL-2.0 client from apps/redline,
-adapted for fresh frames and repeat messages. Source included. https://mozilla.org/MPL/2.0/
+The decoder includes the cluster-render C++ client and protocol under MPL-2.0,
+copyright (C) 2026 Robert Nisipeanu. Matching source and local changes are in
+native/upstream/cluster-render/ and native/README.md in this repository.
+https://mozilla.org/MPL/2.0/
 
 turn-view-assist-decoder is a separate GPL-3.0-or-later executable.
 Its corresponding source, tests and Makefile are in native/ in this

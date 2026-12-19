@@ -11,6 +11,8 @@ Group=hmi_5000
 RuntimeDirectory=turn-view-assist
 RuntimeDirectoryMode=0750
 ExecStart=/usr/bin/node /var/opt/turn-view-assist-service/current/bridge.js
+# Only the bridge writes this numeric PID-request suffix inside RuntimeDirectory.
+ExecStopPost=/bin/sh -c 'if test -f /run/turn-view-assist/centre; then read -r id < /run/turn-view-assist/centre && /bin/rm -f "/dev/shm/mgu-video-turn-view-assist-$$id"; fi'
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=yes

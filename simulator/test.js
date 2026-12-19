@@ -7,6 +7,7 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
+const { W, H } = require('../tools/turn-view-assist-service/frames');
 
 test('browser server and side-camera routing', { timeout: 25000 }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'tva-sim-'));
@@ -51,6 +52,7 @@ test('browser server and side-camera routing', { timeout: 25000 }, async t => {
     await until(() => running, 'app startup');
     turn('7');
     await expect('HL', 'left');
+    assert.deepEqual([view.width, view.height], [W, H]);
     const box = view.box;
     assert.deepEqual(box, { x: 132, y: 106, w: 787, h: 295, radius: 295 / 12 });
     const lamp = (side, value) => send({ t: 'lamp', side, value });
@@ -61,8 +63,10 @@ test('browser server and side-camera routing', { timeout: 25000 }, async t => {
     set('blindSpot', true);
     await until(() => view.edge && view.edge.left, 'left warning');
     assert(view.edge.profile.length);
+    assert.equal(view.brightness, 1);
     lamp('left', 0);
     await until(() => !view.edge, 'opposite side ignored');
+    assert.equal(view.brightness, 0);
     lamp('left', 1);
     await until(() => view.edge && view.edge.left, 'left restored');
     turn('0');
@@ -93,12 +97,14 @@ test('browser server and side-camera routing', { timeout: 25000 }, async t => {
     set('screen', 'cluster');
     turn('8');
     await expect('CR', 'right');
+    assert.deepEqual([view.width, view.height], [W, H]);
     assert.equal(view.box, null);
     lamp('right', 2);
     await until(() => view.edge && !view.edge.left, 'cluster flash');
     assert(!view.edge.profile);
     await until(() => view.brightness > 0 && view.brightness < 1, 'smooth transition');
     await until(() => !view.edge, 'flash off');
+    assert.equal(view.brightness, 0);
     await until(() => view.edge && !view.edge.left, 'flash on');
     set('blindSpot', false);
     await until(() => !view.edge, 'disabled');

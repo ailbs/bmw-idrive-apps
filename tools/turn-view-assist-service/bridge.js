@@ -1,8 +1,7 @@
 'use strict';
 const net = require('net');
-const { receive } = require('./frames');
+const { receive, MAX_ID, FLASH_MS } = require('./frames');
 const screens = require('./screens');
-const { pulse } = require('./warning');
 
 class Route {
     constructor(open, now) {
@@ -17,7 +16,12 @@ class Route {
     get failed() { return this.screen && this.screen.problem === 'unavailable'; }
     connect(send) {
         this.send = send;
-        if (this.command !== '0' && !this.failed) send(this.command[0] === 'P' ? -this.request : this.request);
+        if (this.command !== '0' && !this.failed) this.dispatch();
+    }
+    dispatch() {
+        const id = this.command === '0' ? 0 : this.command[0] === 'P' ? -this.request : this.request;
+        const phase = this.lamp && this.lamp[1] !== '1' ? (this.now() - this.lampSince) % FLASH_MS : 0;
+        this.send(id, this.command, this.lamp, phase);
     }
     prepared(request) {
         if (this.command[0] !== 'P' || request !== this.request || this.now() >= this.until) return;
@@ -53,8 +57,10 @@ class Route {
                 (command[0] === 'H' || (command[0] === 'C' && command[1] === this.command[1]));
             this.armed = false;
             this.command = command;
-            if (command !== '0' && !promote) this.request = (this.request % 0x7fffffff) + 1;
-            if (this.ready) this.send(command === '0' ? 0 : command[0] === 'P' ? -this.request : this.request);
+            if (command !== '0' && !promote) this.request = (this.request % MAX_ID) + 1;
+            if (this.ready) this.dispatch();
+        } else if (this.ready && !this.failed && (command[0] === 'H' || command[0] === 'C')) {
+            this.dispatch(); // Renew direct publishing and update the warning side.
         }
         this.until = this.now() + 700;
         if (this.failed) return 'E';
@@ -64,14 +70,14 @@ class Route {
         if (this.screen.problem === 'full') return 'B';
         return this.screen.visible ? 'V' : 'R';
     }
-    frame(request, atlas) {
+    frame(request, status, file, event = false) {
         const now = this.now();
         if (this.command[0] === 'P' || request !== this.request || this.failed) return;
-        if (!this.ready || this.command === '0' || now >= this.until || now - this.start < 120) return;
-        if (!this.screen) this.screen = this.open(this.command);
-        const brightness = !this.lamp ? 0 : this.lamp[1] === '1' ? 1 : pulse(now - this.lampSince);
-        this.screen.frame(atlas, brightness ? this.lamp[0] : '', brightness);
-        this.last = now;
+        if (!this.ready || this.command === '0' || now >= this.until) return;
+        if (status !== 'E' && (now - this.start < 120 || (event && !this.screen))) return;
+        if (!this.screen) this.screen = this.open(this.command, file);
+        this.screen.frame(status);
+        if (!event) this.last = now;
     }
     expire() {
         if (this.now() >= this.until) this.select('0');
@@ -100,9 +106,9 @@ function control(socket, route) {
 }
 
 function serve() {
-    const route = new Route(command => {
+    const route = new Route((command, file) => {
         console.info('Decoded frame received, opening display ' + command + ' request=' + route.request);
-        return screens.open(command);
+        return screens.open(command, file);
     }, () => Math.floor(process.uptime() * 1000));
     let owner, decoder, idle;
     const app = net.createServer((socket) => {
@@ -130,7 +136,7 @@ function serve() {
     process.umask(0o117);
     feed.listen('/run/turn-view-assist/frames.sock');
     setInterval(() => route.expire(), 50);
-    process.on('SIGTERM', () => { route.hide(); process.exit(0); });
+    process.on('SIGTERM', () => { route.select('0'); process.exit(0); });
 }
 if (require.main === module) serve();
 module.exports = { Route, control };

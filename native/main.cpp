@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "avb_source.h"
+#include "receiver.h"
+#include "centre_output.h"
+#include "cluster_session.h"
+#include "display_control.h"
 #include "log.h"
-#include "stream.h"
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 namespace {
-volatile std::sig_atomic_t stopped = 0;
-void stop(int) { stopped = 1; }
+std::atomic<bool> stopped{false};
+void stop(int) { stopped = true; }
 
 bool send_all(int fd, const void *bytes, size_t len) {
     auto p = static_cast<const uint8_t *>(bytes);
@@ -25,104 +29,74 @@ bool send_all(int fd, const void *bytes, size_t len) {
     return true;
 }
 
-int run(int fd, const char *bus, const char *device) {
-    woc::PacketQueue queue(1024, 2u << 20);
-    std::atomic<int> capture{0};
-    woc::AvbSource avb;
-    std::string error;
-    if (!avb.start(bus, [&](const uint8_t *p, size_t n) {
-        int id = capture.load();
-        if (id) queue.push(p, n, id);
-    }, &error)) {
-        std::fprintf(stderr, "%s\n", error.c_str());
-        return 1;
-    }
-    int32_t request = 0;
-    bool connected = true;
+int run(int fd, const char *bus, const char *device, const std::string &clusterPath) {
+    // Display resources are destroyed before joining the decoder thread.
+    Receiver receiver;
+    if (!receiver.start(bus, device)) return 1;
+    centre::Output centreScreen;
+    cluster::Session clusterScreen(clusterPath);
+    display::Control control(fd);
+    Receiver::Picture picture;
     using Clock = woc::PacketQueue;
-    int64_t started = 0, publishAfter = 0, arrived = 0;
-    bool firstPacket = false, firstFrame = false;
-    int64_t outputsAfterGuard = 0;
-    bool earlySequence = false, missingTimestamp = false;
-    Stream stream(device, [&](const woc::VideoFrame &f) {
-        if (!connected || f.corrupted || !f.atlas || f.atlas->size() != 1088 * 408 * 3 / 2) return;
-        if (!firstFrame) {
-            firstFrame = true;
-            std::fprintf(stderr, "First decoded frame request=%d elapsed_ms=%lld\n", request,
-                         (long long)((Clock::now_us() - started) / 1000));
+    int32_t selected = 0;
+    auto apply = [&](const display::Command &cmd) {
+        const auto now = Clock::now_us();
+        if (cmd.id == selected) {
+            if (selected <= 0) return true;
+            return centreScreen.active() ? centreScreen.renew(cmd, now)
+                                         : clusterScreen.renew(cmd, now);
         }
-        // Decode continuously, but never forward a frame during preparation.
-        const bool early = !publishAfter || arrived < publishAfter;
-        if ((early || earlySequence) && f.held < 0) missingTimestamp = true;
-        if (missingTimestamp || early) return;
-        // A delayed decoder can return a pre-authorization surface on a new input.
-        // When MSDK supplies timestamps, count only output since the guard ended.
-        ++outputsAfterGuard;
-        if (f.held >= outputsAfterGuard) return;
-        connected = send_all(fd, &request, sizeof request) && send_all(fd, f.atlas->data(), f.atlas->size());
-    });
+        // Revoke the previous view here, even while MSDK is still waiting.
+        clusterScreen.select(cmd, now);
+        centreScreen.select(cmd, now);
+        selected = cmd.id;
+        receiver.select(selected);
+        return true;
+    };
+    auto reply = [&](int32_t word) {
+        return !word || send_all(fd, &word, sizeof word);
+    };
+
     // Both endpoints are on the same little-endian x86-64 host.
-    if (!send_all(fd, "SC02", 4)) return 1;
-    woc::PacketQueue::Packet packet;
-    int32_t next = 0;
-    size_t used = 0;
-    while (!stopped && connected) {
-        ssize_t n = recv(fd, reinterpret_cast<char *>(&next) + used, sizeof next - used, MSG_DONTWAIT);
-        if (!n) return 0;
-        if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
-        if (n > 0) {
-            used += n;
-            if (used < sizeof next) continue;
-            used = 0;
-            if (next == INT32_MIN) return 1;
-            if (next > 0 && next == request) {
-                // Promote without resetting the RTP assembler or decoder references.
-                outputsAfterGuard = 0;
-                publishAfter = Clock::now_us() + 120000;
-                continue;
-            }
-            capture.store(0);
-            request = next < 0 ? -next : next;
-            outputsAfterGuard = 0;
-            started = Clock::now_us();
-            publishAfter = next > 0 ? started + 120000 : 0;
-            firstPacket = firstFrame = false;
-            earlySequence = missingTimestamp = false;
-            if (!stream.select(request, &error)) {
-                std::fprintf(stderr, "%s\n", error.c_str());
-                return 1;
-            }
-            capture.store(request);
-            // Negative words are header-only acknowledgements, sent after init.
-            if (next < 0 && !send_all(fd, &next, sizeof next)) return 1;
-            continue;
-        }
-        if (!queue.pop(&packet, 10) || packet.source != request) continue;
-        arrived = packet.arrived_us;
-        if (!firstPacket) {
-            firstPacket = true;
-            std::fprintf(stderr, "First video packet request=%d elapsed_ms=%lld\n", request,
-                         (long long)((arrived - started) / 1000));
-        }
-        const bool early = !publishAfter || arrived < publishAfter;
-        if (!early && missingTimestamp) {
-            // Reset outside the frame callback. Only packets received after the
-            // guard can enter the new decoder, even if they were queued earlier.
-            std::fprintf(stderr, "Waiting for fresh sequence request=%d (no frame timestamp)\n", request);
-            if (!stream.select(request, &error)) {
-                std::fprintf(stderr, "%s\n", error.c_str());
-                return 1;
-            }
-            earlySequence = missingTimestamp = false;
-            outputsAfterGuard = 0;
-        }
-        if (!stream.push(packet, &error)) {
-            std::fprintf(stderr, "%s\n", error.c_str());
+    if (!send_all(fd, "SC04", 4)) return 1;
+    pollfd fds[] = {{fd, POLLIN, 0}, {receiver.readyFd(), POLLIN, 0}};
+    bool commandComplete = true;
+    while (!stopped) {
+        const bool clusterActive = selected > 0 && !centreScreen.active();
+        // Renderer events and the stall deadline must progress without input.
+        // Do not spin on the receiver's wake byte while a command is split.
+        fds[1].events = commandComplete ? POLLIN : 0;
+        const int count = poll(fds, 2, clusterActive ? 10 : 250);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            std::perror("Display poll");
             return 1;
         }
-        if (early) earlySequence = stream.hasSequenceHeader();
+        if (stopped) break;
+        if (count) {
+            const auto result = control.drain(apply);
+            if (result == display::Control::Result::Closed) return 0;
+            if (result == display::Control::Result::Error) return 1;
+            if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) return 1;
+            commandComplete = result != display::Control::Result::Partial;
+        }
+        if (selected > 0 && !centreScreen.active() &&
+            !reply(clusterScreen.poll(Clock::now_us(), commandComplete))) return 1;
+        if (!commandComplete || !(fds[1].revents & POLLIN)) continue;
+        if (!receiver.take(picture)) return 1;
+        if (picture.id != selected) continue;
+        if (selected < 0) {
+            if (!reply(selected)) return 1;
+            continue;
+        }
+        const auto now = Clock::now_us();
+        if (now - picture.arrived > display::StallMs * 1000) continue;
+        if (centreScreen.active()) {
+            if (centreScreen.publish(picture.pixels.data(), now) &&
+                !reply(selected | display::Centre)) return 1;
+        } else if (!reply(clusterScreen.frame(&picture.pixels, now))) return 1;
     }
-    return stopped ? 0 : 1;
+    return 0;
 }
 }  // namespace
 
@@ -146,7 +120,12 @@ int main(int argc, char **argv) {
         close(fd);
         return 1;
     }
-    int result = run(fd, argv[1], argv[2]);
+#ifdef TVA_HOST_TEST
+    const std::string clusterPath = std::string(argv[3]) + ".cluster";
+#else
+    const std::string clusterPath = cr::kDefaultSocket;
+#endif
+    int result = run(fd, argv[1], argv[2], clusterPath);
     close(fd);
     return result;
 }

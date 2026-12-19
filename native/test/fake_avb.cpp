@@ -65,3 +65,14 @@ void ias_avbbridge_destroy_receiver(void *) {
     producer.join();
 }
 }
+
+// The host harness holds a decoded picture in flight while it sends a
+// control command on the real bridge socket. Only the decoder thread waits.
+void test_pause() {
+    if (!std::getenv("TEST_PAUSE")) return;
+    pollfd gate{3, POLLIN, 0};
+    if (poll(&gate, 1, 0) <= 0) return;
+    char c;
+    if (read(3, &c, 1) != 1 || c != 'P' || write(3, "P", 1) != 1 ||
+        read(3, &c, 1) != 1 || c != 'R') std::abort();
+}

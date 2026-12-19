@@ -2,7 +2,7 @@
 const stage = document.querySelector('#stage');
 const panel = document.querySelector('#mapTest');
 const status = document.querySelector('#viewState');
-const feed = Object.assign(document.createElement('canvas'), { width: 1088, height: 408 });
+const feed = document.createElement('canvas');
 const brush = feed.getContext('2d');
 const clips = {};
 let showing, animation;
@@ -32,23 +32,23 @@ function pattern(time, left) {
   const offset = (time / 7 % 96) * (left ? -1 : 1);
   for (let x = offset - 96; x < feed.width; x += 96) {
     brush.fillRect(x, 30, 55, 12);
-    brush.fillRect(x, 366, 55, 12);
+    brush.fillRect(x, feed.height - 42, 55, 12);
   }
   brush.textAlign = 'center';
   brush.font = 'bold 92px sans-serif';
-  brush.fillText(left ? '‹‹  左侧' : '右侧  ››', 544, 208);
+  brush.fillText(left ? '‹‹  左侧' : '右侧  ››', feed.width / 2, feed.height / 2 + 4);
   brush.fillStyle = 'white';
   brush.font = '38px sans-serif';
-  brush.fillText('模拟画面   ' + (time / 1000).toFixed(1) + ' s', 544, 294);
+  brush.fillText('模拟画面   ' + (time / 1000).toFixed(1) + ' s', feed.width / 2, feed.height / 2 + 90);
 }
 
 const glow = document.createElement('canvas');
-glow.height = feed.height;
 function drawEdge({ x, left, width, columns, rows, core, rim, profile }, brightness) {
   const kind = profile ? 'centre' : 'cluster';
-  if (glow.width !== width || glow.dataset.kind !== kind) {
+  if (glow.width !== width || glow.height !== feed.height || glow.dataset.kind !== kind) {
     glow.dataset.kind = kind;
     glow.width = width;
+    glow.height = feed.height;
     const ctx = glow.getContext('2d');
     const mask = ctx.createImageData(width, glow.height);
     for (let y = 0; y < glow.height; y++) {
@@ -96,6 +96,8 @@ export function showTva(view) {
     return;
   }
   const { box, side } = view;
+  feed.width = view.width;
+  feed.height = view.height;
   const label = side === 'left' ? '左侧' : '右侧';
   status.textContent = label + ' · ' + (box ? '中控 ' + box.w + ' × ' + box.h : '仪表模拟区');
   feed.removeAttribute('style');

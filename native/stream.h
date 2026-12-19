@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "video_profile.h"
 #include "decoder_msdk.h"
 #include "packet_queue.h"
 #include "rtp_h264.h"
@@ -17,7 +18,7 @@ public:
         sawSps_ = false;
         rtp_ = woc::RtpH264();
         decoder_.shutdown();
-        return !request || decoder_.init(device_, 1088, 408, 0, false, error);
+        return !request || decoder_.init(device_, video::Width, video::Height, 0, false, error);
     }
 
     // A fresh decoder ignores dependent slices until a sequence header.

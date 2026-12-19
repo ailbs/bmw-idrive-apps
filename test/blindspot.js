@@ -2,7 +2,7 @@
 const assert = require('assert');
 const { EventEmitter } = require('events');
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
-const { geometry, centreGeometry, composite } = require('../tools/turn-view-assist-service/warning');
+const { geometry, centreGeometry } = require('../tools/turn-view-assist-service/warning');
 const { W, H } = require('../tools/turn-view-assist-service/frames');
 
 module.exports = async function testBlindSpot(root) {
@@ -82,78 +82,45 @@ module.exports = async function testBlindSpot(root) {
     assert.strictEqual(await camera, 'ok');
     assert.strictEqual(await signals.call({}, 'sample', {}, 150, () => false), 'BUSY');
 
-    const frames = [], requests = [];
+    const requests = [];
     let now = 0;
-    const route = new Route(() => ({ close() {}, frame: (_, side, level) => frames.push([side, level]) }), () => now);
-    route.connect(request => requests.push(request));
+    const route = new Route(() => ({ close() {}, frame(...args) { assert.deepStrictEqual(args, [null]); } }), () => now);
+    route.connect((id, command, lamp, phase) => requests.push([id, command, lamp, phase]));
     const socket = Object.assign(new EventEmitter(), { setTimeout() {}, write() {}, destroy() { this.invalid = true; } });
     control(socket, route);
     socket.emit('data', 'HLR');
     socket.emit('data', '2\n');
-    for (now of [150, 210, 350, 410]) route.frame(route.request, null);
+    // Native code owns per-frame brightness. Renewals carry the warning
+    // and its phase, even across a severity change in the same pulse.
+    for (now of [150, 210, 350, 410]) {
+        route.select('HL', 'R3');
+        route.frame(route.request, null);
+    }
     route.select('HL', 'R1');
-    route.frame(route.request, null);
+    now += 20;
+    route.select('HL', 'R2');
     route.select('HL');
-    route.frame(route.request, null);
-    assert.deepStrictEqual(frames, [['R', 0.5], ['', 0], ['R', 0.5], ['R', 1], ['R', 1], ['', 0]]);
-    assert.deepStrictEqual(requests, [1]);
+    assert.deepStrictEqual(requests, [
+        [1, 'HL', 'R2', 0], [1, 'HL', 'R3', 150], [1, 'HL', 'R3', 210], [1, 'HL', 'R3', 350],
+        [1, 'HL', 'R3', 10], [1, 'HL', 'R1', 0], [1, 'HL', 'R2', 0], [1, 'HL', '', 0],
+    ]);
     socket.emit('data', 'CLR1\n');
     assert(socket.invalid);
     now += 701;
     route.expire();
     assert.strictEqual(route.command, '0');
 
-    const atlas = Buffer.alloc(W * H * 1.5, 100);
-    for (const left of [true, false]) for (const scale of [1, 480 / 408]) {
-        const edge = geometry(left, scale);
-        const out = composite(atlas, edge);
-        const crop = Math.floor((W - W / scale) / 2);
-        const half = composite(atlas, edge, 0.5);
-        const rim = left ? crop : W - 1 - crop;
-        const peak = out[H / 2 * W + rim];
-        assert.strictEqual(peak, 188);
-        assert.strictEqual(half[H / 2 * W + rim], 144);
-        assert.strictEqual(out[rim], 100);
-        assert.strictEqual(out[(H - 1) * W + rim], 100);
-        assert(out[H / 4 * W + rim] < peak);
-        assert(out[H / 4 * W + rim] > out[H / 8 * W + rim]);
-        for (let y = 0; y < H; y++) {
-            const pixel = d => out[y * W + (left ? crop + d : W - 1 - crop - d)];
-            assert.strictEqual(pixel(0), out[(H - 1 - y) * W + rim]);
-            if (y === H / 8) assert(pixel(0) > pixel(4));
-            if (y === H / 2) {
-                assert.strictEqual(pixel(4), peak);
-                assert(pixel(4) - pixel(8) >= 20);
-                assert(pixel(8) > pixel(edge.width / 2));
-                assert(pixel(edge.width / 2) > 100);
-            }
-            assert.strictEqual(pixel(edge.width), 100);
-            assert.strictEqual(pixel(W - 2 * crop - 1), 100);
-            if (crop) assert.strictEqual(pixel(-2), 100); // one chroma pair can straddle the crop
-        }
+    // The simulator receives the light profile and position, not video pixels.
+    for (const left of [true, false]) {
+        const edge = geometry(left, 480 / H);
+        assert.deepStrictEqual([edge.left, edge.x, edge.width], [left, left ? 80 : W - 80, 120]);
+        assert.strictEqual(edge.columns.length, edge.width / 2);
+        assert.strictEqual(edge.rows.length, H / 2);
+        assert.strictEqual(edge.rim.length, edge.rows.length * edge.core / 2);
+        assert.deepStrictEqual([edge.rows[0], edge.rows[H / 4]], [0, 255]);
+        const rounded = centreGeometry(left);
+        assert.deepStrictEqual([rounded.left, rounded.x, rounded.width], [left, left ? 0 : W, 102]);
+        assert.strictEqual(rounded.profile.length, 41 * rounded.width);
     }
-    const left = centreGeometry(true), right = centreGeometry(false);
-    const a = composite(atlas, left), b = composite(atlas, right);
-    for (let y = 0; y < H; y++) {
-        for (let d = 0; d <= left.width; d++) {
-            assert.strictEqual(a[y * W + d], b[y * W + W - 1 - d]);
-            assert.strictEqual(a[y * W + d], a[(H - 1 - y) * W + d]);
-        }
-    }
-    const { centreLayout } = require('../tools/turn-view-assist-service/screens');
-    for (const width of [1092, 1790, 2182]) {
-        const { w, h, radius } = centreLayout({ x: 0, y: 0, w: width, h: 700 }, true);
-        const sample = (x, y) => a[Math.floor(y * H / h) * W + Math.floor(x * W / w)];
-        assert.strictEqual(radius, h / 12);
-        // Sample just inside the 45-degree bend, then on the horizontal tangent.
-        assert(sample(radius * 0.35, radius * 0.35) > 175);
-        assert(sample(radius, 1) < 115);
-        assert(sample(1, radius) > 185);
-        assert(sample(1, h / 2) > 185);
-    }
-    const dim = composite(atlas, left, 0.5);
-    assert.strictEqual(dim[H / 2 * W], Math.round((100 + a[H / 2 * W]) / 2));
-    assert.strictEqual(a[H / 2 * W + left.width], 100);
-    assert(atlas.every(v => v === 100));
-    console.log('Blind spot diagnostics, session, routing and overlay passed');
+    console.log('Blind spot diagnostics, session, routing and simulator profiles passed');
 };

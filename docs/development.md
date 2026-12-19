@@ -15,6 +15,22 @@ The first command builds an offline preview, checks the camera session, video ro
 
 For documentation updates, copy the overview, settings and about previews for each language from `dist/preview-<language>[-<page>].png` to `docs/images/<page>-<language>.png`. Keep both READMEs in sync.
 
+## Video benchmarks
+
+Run `make -C native bench` for centre I420 publication and `make -C native cluster-bench` for the two transport modes in `cr::Client`. Each scenario runs three times with 90 synthetic frames per run at a target of 30 FPS. Measurements cover the sender and Node notification handling. They exclude hardware decoding, initial negotiation and the renderer. The cluster test checks all bytes of every received image. The centre test checks the final three slots. [Pixel checks](../native/test/pixels.json) store SHA-256 digests of the approved test images. They cover both directions, cropping, glow and flash phases.
+
+The migration comparison below used the same input and receiver across all three paths on an Apple silicon Mac. Times are median CPU microseconds per frame. Socket counts include the four-byte bridge notice and omit setup messages and asynchronous visibility changes. Each shared frame still requires writing 665,856 bytes to a slot. Results measure the host test and do not predict vehicle CPU load or first-frame latency.
+
+| Instrument cluster transport | No warning | Steady warning | Socket bytes per frame |
+| --- | ---: | ---: | ---: |
+| Before migration | 2,621.9 | 4,193.9 | 1,331,735 |
+| Native full frame | 713.2 | 948.3 | 665,879 |
+| Native shared slot with binary notice | 444.4 | 674.0 | 17 |
+
+The [withdrawal tests](../native/test/withdraw.js) hold an in-flight frame using a test-only socket on descriptor 3. They check cancellation, bridge disconnect, stall expiry, side changes and warning updates while the worker is blocked. A stalled renderer also resumes reading halfway through a stop command. The test checks that a distinct queued frame stays unsent and the layer expires. The [centre tests](../test/centre.js) simulate failed video registration followed by a visible empty layer and reconnection.
+
+The [cluster tests](../native/test/cluster_output.cpp) use a local renderer to exercise layer visibility, reconnects, map contention, withdrawal and stalled readers with both whole frames and shared slots. The [shared-slot test](../native/test/cluster_shm.cpp) exercises descriptor transfer, mapped pixels, slot reuse and fallback. On macOS it substitutes an unlinked temporary file for Linux's sealed memfd. Run on Linux to validate the actual allocator and seals. Verify socket permissions, map restoration, BC changes and original camera priority separately while parked.
+
 ## Driving scenarios
 
 Run `npm test` against the staged application. These tests simulate vehicle events and display acknowledgements. They do not replace the parked checks below.
@@ -39,12 +55,12 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.2 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.3 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
 
-The Store needs sources that provide the declared versions. The service bundles its decoder and requires both renderers. Rebuild it with `make -C native package` after native changes. Publish the matching decoder source and build instructions with a binary release.
+The Store needs sources that provide the declared versions. The service bundles its decoder and requires both renderers. Rebuild it with `make -C native package` after native changes or updates to either warning profile or pulse timing. Deploy the whole tool, including the service unit, JS bridge and SC04 executable. Publish the matching decoder source and build instructions with a binary release.
 
 ## Video service logs
 
@@ -54,7 +70,7 @@ Both video services send standard output and errors to the system journal. After
 journalctl -u turn-view-assist.service -u turn-view-assist-decoder.service -n 100 --no-pager
 ```
 
-Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. Check for **Live video** in the app and verify the actual screen separately.
+Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
 
 ## Before a release
 
@@ -71,7 +87,7 @@ Run `npm run simulator` from the project root with Node.js 22.4+, npm and Python
 
 The first run enables both sides on the centre screen with a two-second delay. Use the signal buttons to change sides, cancel, activate hazards or select reverse. The instrument preview appears in the side panel. Optional videos play locally and are cropped to fill the frame. Real camera access, hardware decoding, latency, cluster feathering and BC transitions require separate verification.
 
-The [simulator](../simulator/) stages the existing app under `simulator/.local/dist/` and keeps settings in `simulator/.local/settings/`. It imports the service's routing and layout code. The app and service do not depend on it. Run `npm run test:simulator` for an isolated local HTTP, WebSocket and display routing test. No SDK or external repository is needed.
+The [simulator](../simulator/) stages the existing app under `simulator/.local/dist/` and keeps settings in `simulator/.local/settings/`. It imports the service's routing and layout code. The simulated decoder calculates brightness from the warning level and phase that the bridge sends to the native decoder. The app and service do not depend on the simulator. Run `npm run test:simulator` for an isolated local HTTP, WebSocket and display routing test. No SDK or external repository is needed.
 
 ### Blind spot verification
 

@@ -1,5 +1,6 @@
 'use strict';
-const { W, H } = require('./frames');
+// Build-time and simulator profiles. The head unit uses the compiled tables.
+const { W, H, FLASH_MS, centreRadius } = require('./frames');
 
 function smooth(t) {
     return t * t * (3 - 2 * t);
@@ -7,17 +8,18 @@ function smooth(t) {
 
 // Start at full intensity. Keep the 400 ms cycle and soften both transitions.
 function pulse(elapsed) {
-    const phase = elapsed % 400;
-    if (phase < 100) return 1;
-    if (phase < 200) return smooth((200 - phase) / 100);
-    if (phase < 300) return 0;
-    return smooth((phase - 300) / 100);
+    const phase = elapsed % FLASH_MS, quarter = FLASH_MS / 4;
+    if (phase < quarter) return 1;
+    if (phase < 2 * quarter) return smooth((2 * quarter - phase) / quarter);
+    if (phase < 3 * quarter) return 0;
+    return smooth((phase - 3 * quarter) / quarter);
 }
 
 // One sample per 2x2 chroma cell. Keep the small highlight separate from
 // the wider, translucent halo so the rim can taper independently at both ends.
 const rows = [], rim = [];
 const core = 8, haloOpacity = 0.74;
+const widthRatio = 0.045, croppedWidthRatio = 0.065;
 function addRow(target, taper, glow) {
     const thickness = core * taper;
     const intensity = smooth(taper);
@@ -39,7 +41,7 @@ function geometry(left, scaleX) {
     const span = W / scaleX;
     const crop = 2 * Math.floor((W - span) / 4);
     const x = left ? crop : W - crop;
-    const width = 2 * Math.round(span * (scaleX > 1 ? 0.065 : 0.045));
+    const width = 2 * Math.round(span * (scaleX > 1 ? croppedWidthRatio : widthRatio));
     if (cached && cached.x === x && cached.width === width && cached.left === left) return cached;
     const columns = Array.from({ length: width / 2 }, (_, col) => {
         const d = Math.max(0, col * 2 - core) / (width - core);
@@ -51,7 +53,6 @@ function geometry(left, scaleX) {
 
 // The centre window and its highlight share a radius in source pixels.
 // The renderer clips the outside once. Only the inner rim needs feathering.
-const centreRadius = H / 12;
 const centreWidth = 102;
 const centreProfile = [];
 const clamp = t => Math.max(0, Math.min(1, t));
@@ -74,31 +75,5 @@ function centreGeometry(left) {
     return { left, x: left ? 0 : W, width: centreWidth, profile: centreProfile };
 }
 
-function composite(atlas, { left, x: edge, width, columns, rows, core, rim, profile }, brightness = 1) {
-    const out = Buffer.from(atlas);
-    for (let y = 0; y < H; y += 2) {
-        const offset = profile && Math.min(y / 2, (H - 2 - y) / 2, profile.length / width - 1) * width;
-        const strength = profile ? 1 : rows[y / 2] / (255 * 255);
-        if (!strength) continue;
-        for (let d = 0; d < width; d += 2) {
-            const x = left ? edge + d : edge - d - 2;
-            const alpha = brightness * (profile ? profile[offset + d] / 255 : d < core
-                ? rim[(y / 2) * (core / 2) + d / 2] / 255
-                : columns[d / 2] * strength);
-            // Limited-range BT.709 for RGB (255, green, 3). Keep cluster colours unchanged.
-            const green = profile && profile[offset + d + 1];
-            const luma = profile ? 62.75 + 0.6142 * green : 188;
-            const blue = profile ? 103.65 - 0.3386 * green : 33;
-            const red = profile ? 239.88 - 0.3990 * green : 165;
-            const i = y * W + x, u = W * H + (y / 2) * W + x / 2, v = u + W / 2;
-            for (let j = i; j <= i + W; j += W) {
-                out[j] = Math.round(out[j] + (luma - out[j]) * alpha);
-                out[j + 1] = Math.round(out[j + 1] + (luma - out[j + 1]) * alpha);
-            }
-            out[u] = Math.round(out[u] + (blue - out[u]) * alpha);
-            out[v] = Math.round(out[v] + (red - out[v]) * alpha);
-        }
-    }
-    return out;
-}
-module.exports = { geometry, centreRadius, centreGeometry, composite, pulse };
+const clusterProfile = { core, rows, rim, haloOpacity, widthRatio, croppedWidthRatio };
+module.exports = { geometry, centreGeometry, clusterProfile, pulse };
