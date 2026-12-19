@@ -722,6 +722,35 @@ async function languageTest() {
     }
 }
 
+// Check the shipped decoder via the ELF64 program headers used at startup.
+function checkDecoderElf(elf) {
+    const ET_DYN = 3, PT_DYNAMIC = 2, PT_INTERP = 3;
+    const DT_FLAGS_1 = 0x6ffffffbn, DF_1_PIE = 0x08000000n;
+    assert.strictEqual(elf.readUInt32LE(0), 0x464c457f);
+    assert.strictEqual(elf[4], 2); // ELFCLASS64
+    assert.strictEqual(elf.readUInt16LE(18), 62); // EM_X86_64
+    assert.strictEqual(elf.readUInt16LE(16), ET_DYN, 'decoder must be built as PIE');
+    const table = Number(elf.readBigUInt64LE(32));
+    const stride = elf.readUInt16LE(54), count = elf.readUInt16LE(56);
+    const paths = [];
+    let flags = 0n;
+    for (let i = 0; i < count; i++) {
+        const header = table + i * stride;
+        const type = elf.readUInt32LE(header);
+        const start = Number(elf.readBigUInt64LE(header + 8));
+        const size = Number(elf.readBigUInt64LE(header + 32));
+        if (type === PT_INTERP) paths.push(elf.toString('utf8', start, start + size));
+        if (type !== PT_DYNAMIC) continue;
+        for (let pos = start; pos < start + size; pos += 16) {
+            const tag = elf.readBigUInt64LE(pos);
+            if (tag === 0n) break; // DT_NULL
+            if (tag === DT_FLAGS_1) flags = elf.readBigUInt64LE(pos + 8);
+        }
+    }
+    assert.deepStrictEqual(paths, ['/lib/ld-linux-x86-64.so.2\0']);
+    assert(flags & DF_1_PIE, 'decoder is missing DF_1_PIE');
+}
+
 function packaging() {
     const repo = require('../mgu-repo.json'), spec = require('../apps/turn_view_assist/app.json');
     const tool = require('../tools/turn-view-assist-service/component.json');
@@ -748,8 +777,7 @@ function packaging() {
     assert(unit.includes('ExecStart=/var/opt/turn-view-assist-service/current/turn-view-assist-decoder '));
     assert(tool.files.some((f) => f.path === 'turn-view-assist-decoder' && f.mode === '0755'));
     const elf = fs.readFileSync(path.join(dir, 'turn-view-assist-decoder'));
-    assert.strictEqual(elf.readUInt32LE(0), 0x464c457f);
-    assert.strictEqual(elf.readUInt16LE(18), 62);
+    checkDecoderElf(elf);
     assert(!tool.files.some((f) => f.path.includes('.so')));
     assert.deepStrictEqual(tool.files.map(f => f.path).filter(f => f.endsWith('.js')).sort(),
         ['bridge.js', 'frames.js', 'mgu_render_client.js', 'screens.js']);

@@ -15,7 +15,7 @@ HEADERS = display_control.h receiver.h $(wildcard upstream/src/*.h upstream/abi/
 STUBS = $(addprefix $(OUT)/,libmfxhw64.so libva.so.1 libva-drm.so.1 libias-media_transport-avb_ufipc_bridge.so.1)
 BIN = $(OUT)/turn-view-assist-decoder
 
-.PHONY: test target
+.PHONY: test target test-target
 test: $(OUT)/decoder_test $(OUT)/stream_test $(OUT)/host-decoder $(OUT)/control_test \
       $(OUT)/centre_pixels_test $(OUT)/centre_output_test $(OUT)/cluster_pixels_test \
       $(OUT)/cluster_output_test $(OUT)/cluster_shm_test
@@ -77,10 +77,14 @@ $(STUBS): Makefile | $(OUT)
 	$(ZIG) cc $(TARGET) -shared -Wl,-soname,$(@F) $@.c -o $@
 
 $(BIN): $(CLUSTER) $(CENTRE) main.cpp receiver.cpp upstream/src/avb_source.cpp $(CORE) $(RTP) $(HEADERS) $(STUBS) Makefile | $(OUT)
-	$(ZIG) c++ $(TARGET) $(FLAGS) $(DISPLAY_FLAGS) -s -pthread $(filter %.cpp,$^) $(STUBS) -o $@
+	$(ZIG) c++ $(TARGET) $(FLAGS) $(DISPLAY_FLAGS) -s -pthread -fPIE -pie -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 \
+		$(filter %.cpp,$^) $(STUBS) -o $@
 
 target: $(BIN)
 	python3 verify.py $(BIN)
+
+test-target: target
+	python3 test/verify_pie.py $(BIN)
 
 .PHONY: package
 package: target

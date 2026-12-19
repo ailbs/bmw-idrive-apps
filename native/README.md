@@ -16,14 +16,17 @@
 
 ```sh
 npm run test:native
-make -C native target
+make -C native test-target
 make -C native package
 npm test
 ```
 
 - 宿主测试使用模拟的 AVB 接收库、模拟 Intel Media SDK 和真实 Unix 套接字，覆盖旧请求、解码延迟、画面不变以及切换显示位置。没有使用实车图像。
-- target 生成 dist/native/turn-view-assist-decoder 并校验 ELF 架构、动态库、glibc 版本和主机专用符号。构建时从上游符号表生成仅供链接的库，不能打包进工具。目标为 Linux x86-64、glibc 2.27。静态检查无法证明目标固件能加载和运行程序。
-- package 通过校验后将程序放在 tools/turn-view-assist-service/，与该目录的 component.json 一同发布。车机无需编译 C++。更新编译器或上游时需同步核对许可文本。
+- `target` 生成 `dist/native/turn-view-assist-decoder` 并校验 ELF 架构、动态库、glibc 版本和主机专用符号。目标为 Linux x86-64、glibc 2.27。构建时从上游符号表生成仅供链接的库，不能打包进工具。
+- 只有车机解码器使用 `-fPIE -pie` 构建为位置无关可执行文件（PIE），指定加载器 `/lib/ld-linux-x86-64.so.2`。
+- `verify.py` 检查编译产物，`npm test` 检查随工具发布的解码器。两处都核对 `ET_DYN` 类型、`DF_1_PIE` 标记和唯一的 `PT_INTERP` 加载路径。编译校验还会拒绝需要在加载时改写只读代码段的程序。静态检查无法证明目标固件能加载和运行程序。
+- `test-target` 先执行 `target`，再用解码器的临时副本验证错误的文件类型、缺失的 PIE 标记和两种代码段重定位标记都会被拦截。
+- `package` 通过校验后将程序放在 `tools/turn-view-assist-service/`，与该目录的 `component.json` 一同发布。车机无需编译 C++。更新编译器或上游时需同步核对许可文本。
 
 ## 数据路径与限制
 
