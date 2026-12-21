@@ -120,7 +120,7 @@ module.exports = async function enableCycle(root) {
 async function standby(background, timers) {
     const clock = Date.now;
     const timeout = global.setTimeout, cancel = global.clearTimeout;
-    const alarms = new Set(), releases = [];
+    const alarms = new Set(), releases = [], warnings = [];
     let change;
     let now = clock(), beats = 0, connected = false, readers = 0, client = 0, failRelease = false;
     const events = {}, reads = [], calls = [];
@@ -170,11 +170,11 @@ async function standby(background, timers) {
         },
     };
     const session = await background({
-        signals, app: new EventEmitter(), onPanic() {}, log: console,
+        signals, app: new EventEmitter(), onPanic() {}, log: { info() {}, warn: message => warnings.push(message) },
         settings: { get: k => settings[k], onChange(fn) { change = fn; } },
     }, link);
     const gear = value => events.DataPowerTrain2({ statusGearSelectionDrive: value });
-    const turn = events.StatusFunctionsIndicators;
+    const turn = value => events.StatusFunctionsIndicators(value);
     const quiet = () => {
         assert.strictEqual(timers.size, 0);
         assert.strictEqual(readers, 0);
@@ -209,7 +209,29 @@ async function standby(background, timers) {
         assert.strictEqual(client, 2);
         assert.strictEqual(session.snapshot().status, 'Ready');
         assert.strictEqual(alarms.size, 0);
-        for (const application of ['RFK', 'TOPREARVIEW']) {
+        assert.deepStrictEqual(warnings, ['clientDetach: transient']);
+        warnings.length = 0;
+        // Disabling with a failed final detach must leave no background retry.
+        failRelease = true;
+        settings.enabled = false;
+        change('enabled');
+        await flush();
+        await advance(3000);
+        quiet();
+        assert.strictEqual(alarms.size, 0);
+        assert.deepStrictEqual(releases, [1, 1, 2]);
+        assert.deepStrictEqual(warnings, ['Final clientDetach failed on shutdown, camera release unconfirmed: transient']);
+        warnings.length = 0;
+        settings.enabled = true;
+        change('enabled');
+        await flush();
+        gear('P');
+        events.currentState(idle);
+        await flush();
+        for (const application of [
+            'TOPREARVIEW', 1, '1', 'SIDEVIEW', 2, '2', 'RFK', 3, '3',
+            'OFFROAD', 20, '20', 'REMOTE360', 60, '60',
+        ]) {
             events.currentState({ application });
             turn(7);
             assert.strictEqual(session.snapshot().status, 'Camera in use');
@@ -328,6 +350,22 @@ async function standby(background, timers) {
         quiet();
         turn(0);
         await flush();
+        // XView3D can report an occupied side view while ICAM still reports idle.
+        turn(7);
+        await flush();
+        events.CurrentState({ application: 2 });
+        await flush();
+        quiet();
+        const requests = calls.length;
+        events.CurrentState(idle);
+        events.currentState(idle);
+        turn(7);
+        await flush();
+        quiet();
+        assert.strictEqual(calls.length, requests);
+        assert.strictEqual(session.snapshot().status, 'Camera in use');
+        turn(0);
+        await flush();
         failRelease = true;
         gear('R');
         await flush();
@@ -337,6 +375,7 @@ async function standby(background, timers) {
         assert.strictEqual(alarms.size, 0, 'shutdown cancels the pending retry');
         await advance(3000);
         assert.strictEqual(releases.length, count + 1, 'only the final detach on shutdown');
+        assert.deepStrictEqual(warnings, ['clientDetach: transient']);
         console.log('OK: standby release retry, parking timeout, cold video start, polling, hold and reverse cleanup');
     } finally {
         Date.now = clock;

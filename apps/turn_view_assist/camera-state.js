@@ -2,8 +2,13 @@
 
 const MAX_AGE_MS = 2000;
 const VIEW = { left: 3, right: 4 };
+// ICAM2Proxy and XView3D can report the application by name or wire value.
+const PARKING_VIEWS = new Set([
+    'TOPREARVIEW', '1', 'SIDEVIEW', '2', 'RFK', '3', 'OFFROAD', '20', 'REMOTE360', '60',
+]);
+
 function isParkingView(state) {
-    return !!state && (state.application === 'RFK' || state.application === 'TOPREARVIEW');
+    return !!state && PARKING_VIEWS.has(String(state.application));
 }
 function mode(state) {
     if (!state) return 'unknown';

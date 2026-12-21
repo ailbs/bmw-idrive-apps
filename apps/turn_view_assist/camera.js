@@ -97,13 +97,14 @@ class Camera {
             this.failure = turn;
         }).then(() => this.settled(this.attached || this.failed(null)));
     }
-    detach() {
+    detach(final = false) {
         this.retiring = true;
         this.pending = this.call('clientDetach', { cookie: this.cookie }).then(() => {
             this.cookie = this.owner = this.retryReleaseAt = null;
             this.retiring = false;
         }, err => {
-            this.log.warn('clientDetach: ' + err.message);
+            const message = final ? 'Final clientDetach failed on shutdown, camera release unconfirmed' : 'clientDetach';
+            this.log.warn(message + ': ' + err.message);
             this.retryReleaseAt = Date.now() + 3000;
         }).then(() => this.settled(true));
     }
@@ -113,7 +114,7 @@ class Camera {
         await this.pending;
         // A late attach still owns a cookie. Release it even during retry backoff.
         if (this.cookie !== null) {
-            this.detach();
+            this.detach(true);
             await this.pending;
         }
     }
