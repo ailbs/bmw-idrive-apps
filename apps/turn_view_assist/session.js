@@ -1,5 +1,5 @@
 'use strict';
-const { turnOf } = require('./indicators');
+const { turnOf, describeIndicators } = require('./indicators');
 const { Camera } = require('./camera');
 const { CameraState, mode } = require('./camera-state');
 const { Turn } = require('./turn');
@@ -72,7 +72,7 @@ function startSession({ signals, settings, log }, link, panic) {
     let icam, light, gear, lifecycle;
     let stopped = false, power = true, reverse, waitingForLight = false;
     let signalSide = null, since = 0, current = null;
-    let timer, lastStage, status = 'Off';
+    let timer, lastStage, lastIndicator, status = 'Off';
     log.info('Session start enabled=true display=' + settings.get('screen'));
 
     function finish() {
@@ -83,6 +83,12 @@ function startSession({ signals, settings, log }, link, panic) {
         if (stopped) return;
         waitingForLight = false;
         const next = turnOf(value);
+        // Log the first sample and direction changes only. Gear and power
+        // can clear signalSide independently of the incoming light signal.
+        if (next !== lastIndicator) {
+            lastIndicator = next;
+            log.info('Indicators ' + describeIndicators(value) + ' side=' + (next || '-'));
+        }
         if (next !== signalSide) {
             since = Date.now();
             signalSide = next;

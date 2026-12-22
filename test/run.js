@@ -16,12 +16,50 @@ const idle = { application: 'OFF' };
 const active = (perspective) => ({ application: 'DR_ACTIVE', perspective });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function cameraTest() {
-    assert.strictEqual(turnOf({ activeFunctionIndicateDirection: 'TIPPBLINKEN_RECHTS' }), 'right');
+function indicatorTest() {
+    const signal = (active, control) => turnOf({
+        activeFunctionIndicateDirection: active, controlIndicateDirection: control,
+    });
+    // The original scalar form always uses the active function's enum.
     assert.strictEqual(turnOf(7), 'left');
     assert.strictEqual(turnOf(1), 'both');
     assert.strictEqual(turnOf('WARNBLINKEN_MANUELL'), 'both');
     assert.strictEqual(turnOf(0), null);
+    for (const [number, name, side] of [
+        [1, 'TIPP_BLINKEN_LINKS_EIN', 'left'], [2, 'TIPP_BLINKEN_RECHTS_EIN', 'right'],
+        [3, 'DAUER_BLINKEN_LINKS_EIN', 'left'], [4, 'DAUER_BLINKEN_RECHTS_EIN', 'right'],
+        [8, 'BEIDSEITIGES_BLINKEN_EIN', 'both'], [0, 'BLINKEN_AUS', null],
+    ]) {
+        for (const value of [number, String(number), name, { name }, { value: number }]) {
+            assert.strictEqual(turnOf({ controlIndicateDirection: value }), side, name);
+        }
+    }
+    for (const [side, values] of [
+        ['left', [7, 9, 18, 20, 22, 'DAUERBLINKEN_LINKS', 'FAS_RICHTUNGSBLINKEN_MIDPRIO_LINKS']],
+        ['right', [8, 10, 19, 21, 23, 'TIPPBLINKEN_RECHTS', 'FAS_RICHTUNGSBLINKEN_HIGHPRIO_RECHTS']],
+        ['both', [1, 6, 12, 13, 16, 24, 25, 'CRASH_BLINKEN', 'FAS_WARNBLINKEN_AUSPRAEGUNG_1']],
+    ]) {
+        for (const value of values) {
+            assert.strictEqual(signal(value, 0), side);
+            assert.strictEqual(signal(String(value), 0), side);
+            assert.strictEqual(signal({ value }, 0), side);
+        }
+    }
+    assert.strictEqual(signal(1, 3), 'both');
+    assert.strictEqual(signal('8', '8'), 'both');
+    assert.strictEqual(signal({ name: 'WARNBLINKEN_MANUELL' }, 4), 'both');
+    assert.strictEqual(signal(7, 'BEIDSEITIGES_BLINKEN_EIN'), 'both');
+    assert.strictEqual(signal(8, 1), 'right');
+    assert.strictEqual(signal(null, '3'), 'left');
+    for (const value of [0, '0', 'BLINKEN_AUS', 2, 5, 'UNKNOWN', 'constructor']) {
+        assert.strictEqual(signal(value, 3), null, 'no stale control after ' + value);
+    }
+    for (const value of [7, 13, 14, 15, 'DAUERBLINKEN_LINKS', 'toString']) {
+        assert.strictEqual(signal(undefined, value), null);
+    }
+}
+
+async function cameraTest() {
     const parking = { application: 'RFK' };
     assert.strictEqual(cameraState(idle, parking), parking);
     assert.strictEqual(cameraState(parking, active(3)), parking);
@@ -160,11 +198,13 @@ async function delayTest() {
         assert.strictEqual(session.snapshot().status, 'Closing soon');
         await wait(250);
         turn(0); // repeated inactive signals must not restart the timer
+        turn({ activeFunctionIndicateDirection: 0, controlIndicateDirection: 1 });
         assert.deepStrictEqual(commands, []);
         await wait(830);
         assert.deepStrictEqual(commands.splice(0), ['0']);
         for (const cancel of [
             () => turn(6), () => turn(8), () => callbacks.currentState({ application: 'RFK' }),
+            () => turn({ activeFunctionIndicateDirection: 1, controlIndicateDirection: 3 }),
             () => callbacks.DataPowerTrain2({ statusGearSelectionDrive: 2 }),
             () => { config.enabled = false; change('enabled'); }, () => panic(true),
         ]) {
@@ -792,7 +832,7 @@ function packaging() {
     assert.deepStrictEqual(Object.keys(repo.tools[0].texts), ['zh-CN']);
     assert.strictEqual(spec.texts['zh-CN'].title, '转向辅助');
     assert.strictEqual(repo.tools[0].texts['zh-CN'].title, '转向辅助视频服务');
-    for (const name of ['session', 'turn', 'camera', 'camera-state', 'link']) {
+    for (const name of ['indicators', 'session', 'turn', 'camera', 'camera-state', 'link']) {
         const file = name + '.js';
         assert.strictEqual(fs.readFileSync(path.join(appRoot, file), 'utf8'),
             fs.readFileSync(path.join('apps/turn_view_assist', file), 'utf8'));
@@ -804,12 +844,15 @@ function packaging() {
     }
     assert.deepStrictEqual(pkg.mguHmi, ['ID7']);
     const manifest = require(path.join(appRoot, '../manifest.json'));
+    assert.deepStrictEqual(manifest.proxies['de.bmw.body.Light'],
+        { instances: '1', attributes: { StatusFunctionsIndicators: 's' } });
     assert.deepStrictEqual(manifest.proxies['de.bmw.dass.XView3D'],
         { instances: '1', attributes: { CurrentState: 'rs' } });
     assert.deepStrictEqual(manifest.proxies['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy'].methods,
         ['clientAttach', 'changeState', 'clientDetach']);
 }
 (async () => {
+    indicatorTest();
     await cameraTest();
     for (const target of ['cluster', 'topLeft', 'topRight']) await switchTest(target);
     linkTest();

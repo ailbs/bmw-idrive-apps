@@ -94,7 +94,8 @@ async function drive(background, screen, scenario) {
         gear('_1');
         events.currentState(idle);
         await flush();
-        turn(7);
+        turn(scenario === 'dualField' ? { controlIndicateDirection: '1' } : 7);
+        assert.strictEqual(session.snapshot().turn, 'left');
         await flush();
         if (scenario.startsWith('prepare')) {
             await advance(3, true);
@@ -231,6 +232,27 @@ async function drive(background, screen, scenario) {
         } else {
             await advance(2, true);
             assert.strictEqual(session.snapshot().status, 'Live video');
+            if (scenario === 'dualField') {
+                const id = route.request;
+                turn({ activeFunctionIndicateDirection: 9, controlIndicateDirection: 1 });
+                turn({ activeFunctionIndicateDirection: 'TIPPBLINKEN_LINKS', controlIndicateDirection: 0 });
+                await advance(2, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                assert.strictEqual(route.request, id);
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                assert.deepStrictEqual(logs.filter(s => s.startsWith('Indicators ')),
+                    ['Indicators active=- control=1 side=left']);
+                turn({ activeFunctionIndicateDirection: 0, controlIndicateDirection: 1 });
+                assert.strictEqual(session.snapshot().status, 'Closing soon');
+                turn({ activeFunctionIndicateDirection: 9, controlIndicateDirection: '8' });
+                assert.strictEqual(session.snapshot().status, 'Hazard lights');
+                assert(logs.includes('Indicators active=9 control=8 side=both'));
+                assert.strictEqual(route.command, '0');
+                await flush();
+                // Once the camera reports OFF, only the idle registration returns.
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach', 'clientAttach']);
+                return;
+            }
             if (scenario === 'sameSideResume') {
                 turn(0);
                 assert.strictEqual(session.snapshot().status, 'Closing soon');
@@ -334,7 +356,7 @@ module.exports = async function videoSession(root) {
     const failures = [];
     const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
             'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
-            'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
+            'dualField', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
             'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero', 'retryConflict'];
     for (const screen of ['cluster', 'centre']) {

@@ -21,6 +21,7 @@ module.exports = async function enableCycle(root) {
     const enable = value => { config.enabled = value; change('enabled'); };
     const signals = {
         async watch(iface, instance, handlers) {
+            if (iface === 'de.bmw.body.Light') assert.deepStrictEqual(Object.keys(handlers), ['StatusFunctionsIndicators']);
             const key = Object.keys(handlers)[0];
             assert(!active.has(key), 'overlap ' + key);
             active.set(key, handlers[key]);
@@ -70,6 +71,7 @@ module.exports = async function enableCycle(root) {
         assert.strictEqual(active.size, 4);
         assert.strictEqual(timers.size, 0);
         late(7);
+        late({ controlIndicateDirection: 1 });
         assert.strictEqual(session.snapshot().turn, null);
         active.get('DataPowerTrain2')({ statusGearSelectionDrive: 'P' });
         active.get('currentState')({ application: 'OFF' });
@@ -239,6 +241,8 @@ async function standby(background, timers) {
             quiet();
             events.currentState(idle);
             turn(7);
+            turn({ controlIndicateDirection: '3' });
+            turn({ activeFunctionIndicateDirection: 7, controlIndicateDirection: 0 });
             await flush();
             quiet();
             assert.strictEqual(beats, 0);
@@ -248,7 +252,10 @@ async function standby(background, timers) {
             await flush();
         }
         turn(8); turn(6); turn(0);
+        turn({ controlIndicateDirection: 4 }); // Only left turns are enabled.
+        turn({ activeFunctionIndicateDirection: 1, controlIndicateDirection: 3 });
         gear('R'); turn(7);
+        turn({ controlIndicateDirection: 3 });
         await flush();
         quiet();
         assert.strictEqual(beats, 0);

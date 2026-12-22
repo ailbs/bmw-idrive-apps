@@ -40,8 +40,8 @@ Run `npm test` against the staged application. These tests simulate vehicle even
 | Cold video connection, early and late warm-up failures, failed registration followed by a new turn, missing parking exit, cancellation, parking and live read errors | [Driving](../test/driving.js) |
 | Disabled boot, rapid enable cycles, idle resource counts, release retry and shutdown, delayed hide, reverse and parking check deadlines | [Enable cycles](../test/enable-cycle.js) |
 | Real Kit queue, cancellation at dispatch, late replies, client release, sleep and shutdown | [Lifecycle](../test/lifecycle.js) |
-| Both displays, cold decoder preparation, view conflicts, interrupted streams, side switches, deadlines and retries | [Video sessions](../test/video-session.js) |
-| Menu controls, display placement, session routing, languages and packaging | [Application](../test/run.js) and [screens](../test/screens.js) |
+| Both displays, same-side indicator updates, hazard cancellation, cold decoder preparation, view conflicts, interrupted streams, side switches, deadlines and retries | [Video sessions](../test/video-session.js) |
+| Indicator field precedence, delayed hide, menu controls, display placement, session routing, languages and packaging | [Application](../test/run.js) and [screens](../test/screens.js) |
 
 ## Localisation
 
@@ -63,6 +63,8 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 The Store needs sources that provide the declared versions. The service bundles its decoder and requires both renderers. Rebuild it with `make -C native package` after native changes or updates to either warning profile or pulse timing. Deploy the whole tool, including the service unit, JS bridge and SC04 executable. Publish the matching decoder source and build instructions with a binary release.
 
 ## Video service logs
+
+Check **Settings → QR log** for the first light notification and changes in direction. For example, `Indicators active=- control=1 side=left` means the control field supplied the left turn. A dash marks an absent field or no selected direction. The direction records the light signal before gear, parking and display checks.
 
 Both video services send standard output and errors to the system journal. After a parked test, read recent entries on the head unit while they are still available.
 
