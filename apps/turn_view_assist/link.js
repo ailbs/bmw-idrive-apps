@@ -92,8 +92,12 @@ class Link {
         this.lamp = '';
     }
 }
-function displayCommand(side, target) {
+const CENTRE_SIZE_CODE = { small: '1', medium: '2', large: '3' };
+
+function displayCommand(side, target, size) {
     if (target === 'cluster') return side === 'left' ? 'CL' : 'CR';
-    return target === 'topLeft' ? 'HL' : 'HR';
+    const corner = target === 'topLeft' ? 'L' : 'R';
+    const code = CENTRE_SIZE_CODE[size];
+    return 'H' + corner + (code || '');
 }
-module.exports = { Link, displayCommand };
+module.exports = { Link, displayCommand, CENTRE_SIZE_CODE };

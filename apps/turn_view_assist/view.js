@@ -84,6 +84,11 @@ function settingsPane(cv, t, row, settings) {
         line(settings.get('centreCorner') === 'topLeft' ? 'top left of the centre screen.' : 'top right of the centre screen.', 249);
         line('The signal selects the camera.', 323, true);
         break;
+    case 'centreSize':
+        line('Choose the size of the centre screen', 204);
+        line('camera window. The aspect ratio stays fixed.', 249);
+        line('The next turn uses a changed size.', 323, true);
+        break;
     case 'sides':
         line({ both: 'Both left and right signals show video.', left: 'Only a left turn signal shows video.',
             right: 'Only a right turn signal shows video.' }[settings.get('sides')], 204);

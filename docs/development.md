@@ -68,7 +68,7 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.5 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.6 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
@@ -90,7 +90,7 @@ Look for the decoder connection, AVB receiver registration and the first decoded
 ## Before a release
 
 - Check the Store catalog, app and tool names, dependencies and packaged licenses. Confirm both native menus and the full-screen UI follow the host language.
-- On a bench and then while parked, verify camera direction, mirroring, first-frame latency and rapid side changes against distinct left and right targets. Check both directions when OFF arrives before clientDetach completes. Check both centre screen corners with left and right signals. Confirm the chosen corner persists when switching displays. Switch displays and cancel the turn before the new display shows video. Check for stale images and unintended closing delays.
+- On a bench and then while parked, verify camera direction, mirroring, first-frame latency and rapid side changes against distinct left and right targets. Check both directions when OFF arrives before clientDetach completes. Check all three centre window sizes and both corners with left and right signals. Confirm the chosen size and corner persist when switching displays. Switch displays and cancel the turn before the new display shows video. Check for stale images and unintended closing delays.
 - Test cancellation, the configured delay, hazards, reverse, invalid gear data, factory parking priority, shutdown, sleep and wake, and service loss. Verify cleanup if shutdown arrives during a camera call or after a failed release. Confirm the cluster map returns and no overlay hides a warning.
 - Test with and without XView3D. Check that there are no XView3D polls while disabled or idle and no leftover reader after cancelling during setup. Delay XView3D availability and its first sample separately. Verify that no changeState request precedes that sample or interrupts an occupied parking view, even when an older idle reply arrives late. Verify that a conflicting camera state closes the picture. Compare the edges against marked targets on both sides with the original camera image and after cycling through BC pages.
 - With both video channels occupied, check the busy message in Overview. Release one channel during a continuous signal and verify recovery. Cancel the signal before a retry and confirm that the view stays closed. For a missing map or a layer error during playback, interrupt the video stream before the next control heartbeat and verify camera release and no new request until the signal changes or the centre screen is selected.

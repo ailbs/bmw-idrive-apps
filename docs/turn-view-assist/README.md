@@ -13,6 +13,7 @@ Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrumen
 **Overview** shows the vehicle and current operating status. The three columns show whether Turn View Assist is enabled, the selected display and whether blind spot warnings are enabled. Change these options in **Settings**.
 
 On the instrument cluster, the picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. On the centre screen, choose **Settings → Window position**. The window stays in the same corner for both turn directions. Only the camera view changes. Choose one display at a time.
+On the centre screen, **Window size** offers Large, Medium and Small. The aspect ratio stays 8:3 and the chosen size is remembered. A new size takes effect from the next turn signal, so an active window does not jump while driving.
 
 Side cameras start off. Switching the feature off immediately hides the view and stops monitoring vehicle signals. Switching it back on reads the current vehicle state again.
 
@@ -24,6 +25,7 @@ While parked, switch on **Show side camera** and check each side against a visib
 | --- | --- | --- |
 | Camera display | Instrument cluster or centre screen | Centre screen |
 | Window position (centre screen only) | Top left or top right | Top left |
+| Window size (centre screen only) | Large, Medium or Small | Large |
 | Trigger direction | Both sides, left only or right only | Both sides |
 | Delay after signal ends | Immediately or after 1, 2 or 3 seconds | 2 seconds |
 | Blind spot warning | On or off | Off |

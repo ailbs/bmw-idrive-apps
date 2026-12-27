@@ -8,13 +8,13 @@
       "description": "打转向灯时，仪表盘或中控屏自动显示同侧摄像头画面。需要原厂环视。功能尚在测试中，请先驻车核对左右画面。"
     }
   },
-  "version": "0.2.5",
+  "version": "0.2.6",
   "vendor": "ailbs",
   "license": "MIT",
   "loggingId": "OTVA",
   "mguHmi": ["ID7"],
   "autostart": true,
-  "requires": { "turn-view-assist-service": "0.2.5", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
+  "requires": { "turn-view-assist-service": "0.2.6", "idrive7-renderd": "2.1.19", "mgu-inputgate": "1.1.0" },
   "signals": {
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
       "_optional": "read the mirror warning lamps",
@@ -46,6 +46,8 @@
       "options": [["cluster", "Instrument cluster"], ["centre", "Centre screen"]] },
     { "key": "centreCorner", "type": "choice", "label": "Window position", "default": "topLeft",
       "when": { "screen": "centre" }, "options": [["topLeft", "Top left"], ["topRight", "Top right"]] },
+    { "key": "centreSize", "type": "choice", "label": "Window size", "default": "large",
+      "when": { "screen": "centre" }, "options": [["large", "Large"], ["medium", "Medium"], ["small", "Small"]] },
     { "key": "sides", "type": "choice", "label": "Trigger direction", "default": "both",
       "options": [["both", "Both sides"], ["left", "Left only"], ["right", "Right only"]] },
     { "key": "hideDelay", "type": "number", "label": "Delay after signal ends", "default": 2,

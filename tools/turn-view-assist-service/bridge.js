@@ -94,9 +94,9 @@ function control(socket, route) {
         pending += bytes.toString('utf8');
         const commands = pending.split('\n');
         pending = commands.pop();
-        if (pending.length > 4) return socket.destroy();
+        if (pending.length > 5) return socket.destroy();
         for (const word of commands) {
-            const match = /^(0|[PCH][LR])([LR][1-4])?$/.exec(word);
+            const match = /^(0|H[LR](?:[1-3])?|[PC][LR])([LR][1-4])?$/.exec(word);
             if (!match || (match[2] && (match[1] === '0' || match[1][0] === 'P' ||
                 (match[1][0] === 'C' && match[1][1] !== match[2][0])))) return socket.destroy();
             const code = route.select(match[1], match[2]);

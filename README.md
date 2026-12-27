@@ -8,7 +8,7 @@ Apps and companion tools for BMW iDrive 7 (MGU), available through [MGU Store](h
 
 ### [Turn View Assist](docs/turn-view-assist/README.md)
 
-Use the turn signal to see the corresponding side camera on the instrument cluster or centre screen. Choose which signals trigger the camera, where the window appears on the centre screen and how long it stays open after the signal ends.
+Use the turn signal to see the corresponding side camera on the instrument cluster or centre screen. Choose which signals trigger the camera, where and how large the centre window appears, and how long it stays open after the signal ends.
 
 Requires factory Surround View with access to each side camera. This experimental build has not been tested in a vehicle. Use it only on a test bench or while parked.
 

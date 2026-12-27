@@ -11,6 +11,7 @@ const { background } = require(path.join(appRoot, 'session'));
 const { turnOf } = require(path.join(appRoot, 'indicators'));
 const { Route, control } = require('../tools/turn-view-assist-service/bridge');
 const { centreLayout } = require('../tools/turn-view-assist-service/screens');
+const { displayCommand } = require(path.join(appRoot, 'link'));
 const { receive, CentreFile, CENTRE, SIZE } = require('../tools/turn-view-assist-service/frames');
 const idle = { application: 'OFF' };
 const active = (perspective) => ({ application: 'DR_ACTIVE', perspective });
@@ -602,6 +603,13 @@ function frameTest() {
     const area = { x: 108, y: 82, w: 1790, h: 638 };
     assert.deepStrictEqual(centreLayout(area, true), { x: 132, y: 106, w: 787, h: 295, radius: 295 / 12 });
     assert.deepStrictEqual(centreLayout(area, false), { x: 1087, y: 106, w: 787, h: 295, radius: 295 / 12 });
+    for (const [size, w, h] of [['small', 1145, 429], ['medium', 1360, 510], ['large', 1503, 564]]) {
+        assert.deepStrictEqual(centreLayout(area, true, size), { x: 132, y: 106, w, h, radius: h / 12 });
+        assert.deepStrictEqual(centreLayout(area, false, size), { x: 371 + (1503 - w), y: 106, w, h, radius: h / 12 });
+    }
+    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('left', 'topLeft', size)), ['HL1', 'HL2', 'HL3']);
+    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('right', 'topRight', size)), ['HR1', 'HR2', 'HR3']);
+    assert.strictEqual(displayCommand('left', 'topLeft'), 'HL');
     const short = centreLayout({ x: 0, y: 0, w: 1920, h: 288 }, true);
     assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240, radius: 20 });
     let now = 0;
@@ -708,6 +716,10 @@ function frameTest() {
     ctl.emit('data', 'HL\n');
     assert.strictEqual(events.pop(), 'R');
     assert.strictEqual(events.pop().readInt32LE(0), -rightAck.readInt32LE(0));
+    ctl.emit('data', 'HL3L1\n');
+    assert.strictEqual(route.command, 'HL3');
+    assert.strictEqual(route.lamp, 'L1');
+    assert.strictEqual(events.pop(), 'R');
     ctl.emit('data', '0\n');
     const bad = new EventEmitter();
     bad.destroy = socket.destroy;
@@ -822,6 +834,7 @@ function packaging() {
     const defaults = Object.fromEntries(built.settings.map(s => [s.key, s.default]));
     assert.strictEqual(defaults.enabled, false);
     assert.strictEqual(defaults.screen, 'centre');
+    assert.strictEqual(defaults.centreSize, 'large');
     assert.strictEqual(defaults.hideDelay, 2);
     assert.strictEqual(defaults.blindSpot, false);
     assert.strictEqual(spec.requires[tool.id], tool.version);

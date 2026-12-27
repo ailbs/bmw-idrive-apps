@@ -45,6 +45,8 @@ module.exports = async function screenTest() {
     };
     const panic = { on: false, by: spec.id, set(on) { this.on = on; } };
     const rows = kitRows({ panic, saved: () => ({history: () => []}) });
+    assert.deepStrictEqual(settings.item('centreSize').options.map(option => option[0]), ['large', 'medium', 'small']);
+    assert.strictEqual(settings.item('centreSize').default, 'large');
     for (const [code, title, tag] of [['CHINESISCH_SIMPLE', '转向辅助', 'zh-CN'], ['ENGLISCH', 'Turn View Assist', 'en']]) {
         i18n.setHmiLanguage(code);
         assert.strictEqual(i18n.t(spec.title), title);
@@ -273,7 +275,9 @@ module.exports = async function screenTest() {
             }
             assert.strictEqual(settings.display('screen'), 'Centre screen');
             assert.strictEqual(menu.rows()[2].label, 'Window position');
-            assert.strictEqual(menu.rows()[8].label, 'Stop all');
+            assert.strictEqual(menu.rows()[3].label, 'Window size');
+            assert.strictEqual(settings.display('centreSize'), 'Large');
+            assert.strictEqual(menu.rows()[9].label, 'Stop all');
             assert.strictEqual(values.centreCorner, 'topLeft');
             menu.move(1);
             display._paintSheet();

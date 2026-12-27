@@ -37,7 +37,7 @@ module.exports = function centreTest() {
         route.select('HL');
         assert(!centre.file, 'no retry on the same signal');
         route.select('0');
-        for (const corner of ['HL', 'HR']) {
+        for (const [corner, size] of [['HL1', 'small'], ['HR3', 'large']]) {
             route.select(corner, 'L1');
             const file = centre.file;
             const msg = Buffer.alloc(4);
@@ -48,14 +48,14 @@ module.exports = function centreTest() {
             now++;
             socket.emit('data', msg);
             assert.strictEqual(gpu.videos.get(1), file);
-            const box = centreLayout(area, corner === 'HL');
+            const box = centreLayout(area, corner[1] === 'L', size);
             assert.deepStrictEqual(gpu.last, videoOp(1, 0, 0, box.w, box.h, box.radius));
             assert.strictEqual(gpu.placement.x, box.x);
             assert.strictEqual(gpu.placement.y, box.y);
             assert(gpu.visible);
             gpu.emit('state', { onScreen: true });
             assert.strictEqual(route.select(corner), 'V');
-            if (corner === 'HR') fs.unlinkSync(file); // Already removed on shutdown.
+            if (corner[1] === 'R') fs.unlinkSync(file); // Already removed on shutdown.
             route.select('0');
             assert(gpu.closed && !gpu.visible);
             assert(!fs.existsSync(file) && !fs.existsSync(marker));

@@ -49,7 +49,7 @@ async function attach(hu, impl, publish) {
             this.lamp = lamp;
             this.brightness = brightness;
             this.visible = true;
-            const box = cmd[0] === 'H' ? centreLayout(area, cmd === 'HL') : null;
+            const box = cmd[0] === 'H' ? centreLayout(area, cmd[1] === 'L', ({ '1': 'small', '2': 'medium', '3': 'large' })[cmd[2]]) : null;
             const edge = !lamp ? null : box
                 ? centreGeometry(lamp === 'L')
                 : geometry(lamp === 'L', 480 / H);

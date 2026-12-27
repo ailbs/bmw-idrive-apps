@@ -108,7 +108,8 @@ function startSession({ signals, settings, log }, link, panic) {
         if (current && current.skipped(signalSide, target)) return;
         if (current && (current.side !== side || current.phase === 'blocked')) finish();
         if (!side || current) return;
-        current = new Turn(side, link, log);
+        const size = settings.get('screen') === 'centre' ? settings.get('centreSize') : undefined;
+        current = new Turn(side, link, log, size);
         current.start(samples, icam, now, refresh);
     }
     function refresh() {
@@ -127,8 +128,10 @@ function startSession({ signals, settings, log }, link, panic) {
         const direction = signalSide || (current && current.phase === 'holding' ? current.side : null);
         const sides = settings.get('sides');
         const side = direction !== 'both' && (sides === 'both' || sides === direction) ? direction : null;
-        const target = settings.get('screen') === 'centre' ? settings.get('centreCorner') : 'cluster';
+        const centre = settings.get('screen') === 'centre';
+        const target = centre ? settings.get('centreCorner') : 'cluster';
         selectTurn(side, now, target);
+        if (current) current.setDisplay(target, centre ? settings.get('centreSize') : undefined);
 
         const sample = samples.snapshot(current, now);
         if (current && current.running) {
@@ -164,7 +167,8 @@ function startSession({ signals, settings, log }, link, panic) {
         if (timer) current.poll(icam, Date.now());
     }
     function change(key) {
-        const moving = key === 'screen' || (key === 'centreCorner' && settings.get('screen') === 'centre');
+        const moving = key === 'screen' ||
+            ((key === 'centreCorner' || key === 'centreSize') && settings.get('screen') === 'centre');
         if ((key === 'hideDelay' || moving) && current && current.phase === 'holding') finish();
         refresh();
     }

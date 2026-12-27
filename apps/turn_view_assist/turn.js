@@ -8,13 +8,15 @@ const POLL_MS = 1000;
 // A single signal owns its decisions, deadlines and display command. Blocked
 // turns stay blocked until release or a direction change, never across turns.
 class Turn {
-    constructor(side, link, log) {
+    constructor(side, link, log, size) {
         this.side = side;
         this.link = link;
         this.log = log;
         this.phase = 'checking';
         this.output = '0';
         this.video = null;
+        this.size = size;
+        this.target = null;
     }
     get running() {
         return this.phase !== 'blocked' && this.phase !== 'verifying';
@@ -73,6 +75,11 @@ class Turn {
         clearTimeout(this.timer);
         this.phase = 'showing';
     }
+    setDisplay(target, size) {
+        const displayChanged = this.target === null || (target === 'cluster') !== (this.target === 'cluster');
+        if (displayChanged) this.size = size;
+        this.target = target;
+    }
     withdraw() {
         clearTimeout(this.timer);
         if (this.phase === 'preparing' || this.phase === 'requesting' || this.output !== '0') {
@@ -129,12 +136,12 @@ class Turn {
         const match = status === 'active' && sample.state.perspective === VIEW[this.side];
         if (this.phase === 'requesting') {
             if (!idle && !match) return this.block();
-            return this.confirm(camera, sample, match, target, now);
+            return this.confirm(camera, sample, match, target, now, this.size);
         }
         if (!match) return this.block();
-        this.show(target, now);
+        this.show(target, now, this.size);
     }
-    confirm(camera, sample, match, target, now) {
+    confirm(camera, sample, match, target, now, size) {
         if (!match && now >= this.deadline) {
             this.log.warn('Camera confirmation timeout ' + this.side + ' after ' + STAGE_MS + ' ms');
             return this.block();
@@ -145,7 +152,7 @@ class Turn {
         if (match) {
             this.log.info('Video display authorized ' + this.side + ' elapsed_ms=' + (now - this.started));
             this.phase = 'showing';
-            this.show(target, now);
+            this.show(target, now, size);
         } else if (!camera.retried && sample.checked && fresh && now - camera.acceptedAt >= POLL_MS) {
             camera.select(this, true);
         }
@@ -180,8 +187,8 @@ class Turn {
         this.deadline = now + STAGE_MS;
         camera.select(this, false);
     }
-    show(target, now) {
-        const command = displayCommand(this.side, target);
+    show(target, now, size) {
+        const command = displayCommand(this.side, target, size);
         if (command === this.output) return;
         this.output = command;
         this.link.send(command);

@@ -13,7 +13,10 @@ async function drive(background, screen, scenario) {
     const clock = Date.now;
     let now = clock(), change, full = false;
     const start = now;
-    const config = { enabled: true, screen, centreCorner: 'topLeft', hideDelay: 2, sides: 'both' };
+    const config = { enabled: true, screen, centreCorner: 'topLeft',
+        centreSize: ['largeWindow', 'switchSize', 'cornerSize'].includes(scenario) ? 'large' : undefined, hideDelay: 2, sides: 'both' };
+    const expectedCentre = () => 'H' + (config.centreCorner === 'topLeft' ? 'L' : 'R') +
+        ({ small: '1', medium: '2', large: '3' }[config.centreSize] || '');
     const events = {}, calls = [], warnings = [], logs = [];
     const idle = { application: 'OFF' };
     const route = new Route(() => ({
@@ -142,7 +145,7 @@ async function drive(background, screen, scenario) {
                 assert(!calls.includes('changeState'));
                 route.prepared(route.request);
                 await advance(4, true);
-                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
                 assert.strictEqual(session.snapshot().status, 'Live video');
                 return;
             } else if (scenario === 'prepareReverse') gear('R');
@@ -196,7 +199,7 @@ async function drive(background, screen, scenario) {
                 await flush();
                 await advance(4, true);
                 assert.strictEqual(calls.filter(c => c === 'changeState').length, 1);
-                assert.strictEqual(route.command, scenario === 'retryQueuedMatch' ? (screen === 'cluster' ? 'CL' : 'HL') : '0');
+                assert.strictEqual(route.command, scenario === 'retryQueuedMatch' ? (screen === 'cluster' ? 'CL' : expectedCentre()) : '0');
                 return;
             }
             await flush();
@@ -219,7 +222,7 @@ async function drive(background, screen, scenario) {
             return;
         }
         await step();
-        assert.strictEqual(route.command, screen === 'cluster' ? 'CL' : 'HL');
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CL' : expectedCentre());
         if (scenario === 'restart') {
             // One continuous signal. Decoder quits before producing a picture.
             for (let i = 0; i < 4; i++) {
@@ -291,7 +294,7 @@ async function drive(background, screen, scenario) {
                 await advance(7);
                 await advance(3, true);
                 assert.strictEqual(session.snapshot().status, 'Live video');
-                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
                 assert.deepStrictEqual(warnings, []);
                 return;
             }
@@ -321,6 +324,26 @@ async function drive(background, screen, scenario) {
                 assert.deepStrictEqual(warnings, []);
                 return;
             }
+            if (scenario === 'switchSize') {
+                await advance(10);
+                config.screen = screen === 'cluster' ? 'centre' : 'cluster';
+                change('screen');
+                await advance(7);
+                if (screen === 'cluster') assert.strictEqual(route.command, 'HL3');
+                return;
+            }
+            if (scenario === 'cornerSize') {
+                if (screen !== 'centre') return;
+                config.centreSize = 'small';
+                change('centreSize');
+                await step(true);
+                assert.strictEqual(route.command, 'HL3');
+                config.centreCorner = 'topRight';
+                change('centreCorner');
+                await step(true);
+                assert.strictEqual(route.command, 'HR3');
+                return;
+            }
             if (scenario === 'reverse') {
                 gear('R');
                 events.currentState({ application: 'RFK' });
@@ -344,7 +367,7 @@ async function drive(background, screen, scenario) {
         turn(8);
         await advance(4, true);
         assert.strictEqual(session.snapshot().status, 'Live video');
-        assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : 'HL');
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
     } finally {
         global.setInterval = interval;
         Date.now = clock;
@@ -357,7 +380,7 @@ module.exports = async function videoSession(root) {
     const failures = [];
     const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
             'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
-            'dualField', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'parking', 'opposite',
+            'dualField', 'largeWindow', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'switchSize', 'cornerSize', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
             'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero', 'retryConflict'];
     for (const screen of ['cluster', 'centre']) {
