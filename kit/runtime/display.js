@@ -964,7 +964,7 @@ class Display {
         if (sx > end) { c.fillRect(end, 0, sx - end, FULL.headH - 2, HMI.headBg); c.fillRect(end, FULL.headH - 2, sx - end, 2, G.withAlpha('#ffffff', 0.22)); }
         // the tab the controller is on (the kit holds it: Display._ccu)
         const ft = this.focusTab != null && (!this.sheet || this.sheetHead) && (c.tabRects || []).find((q) => q.i === this.focusTab);
-        if (ft) G.focusRow(c, t, ft.x, ft.y, ft.w, ft.h);
+        if (ft) G.focusTab(c, t, ft.x, ft.y, ft.w, ft.h, ft.i === tb.sel);
         const k = pl.scale;
         // the controller on a page that scrolls: a frame round the page; on a list (cv.scroll = { y, bar }) its
         // scroll bar in the colour of the selection (bar: where the page drew it, so it moves with the list)

@@ -122,12 +122,23 @@ module.exports = async function screenTest() {
             frontRotaryEncoderPushButton: press ? 1 : 0, frontRotaryEncoderDeflection: tilt });
         knob(0);
         knob(1); // focus the current tab
+        assert.strictEqual(display.focusTab, 0);
+        assert.strictEqual(display.focusKey, 'tab:0');
+        assert.strictEqual(display.tabInfo.sel, 0);
+        knob(2); // rotary movement only moves the header focus
+        assert.strictEqual(display.focusTab, settingsIndex);
+        assert.strictEqual(display.focusKey, 'tab:' + settingsIndex);
+        assert.strictEqual(display.tabInfo.sel, 0);
         knob(2, true);
         assert(display.sheet.settings);
         display.closeSheet();
         knob(3);
+        assert.strictEqual(display.focusTab, 2);
+        assert.strictEqual(display.focusKey, 'tab:2');
+        assert.strictEqual(display.tabInfo.sel, 0);
         knob(3, true);
         assert.strictEqual(display.tabInfo.sel, 1);
+        assert.strictEqual(display.focusTab, null);
         const aboutIndex = display._tabList().sel;
         assert.strictEqual(aboutIndex, 2);
         assert.deepStrictEqual(off.targets, []);

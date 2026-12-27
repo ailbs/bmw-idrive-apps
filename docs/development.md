@@ -68,7 +68,7 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.4 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.5 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |

@@ -93,6 +93,16 @@ function focusRow(cv, t, x, y, w, h, strength = 1) {
     cv.fillRect(x, y, 5, h, tint(1));
 }
 
+// A tab is part of the header, so its controller focus stays light and does not look like a selected row.
+// The selected tab's underline is drawn by tabLit and remains the only strong selection mark.
+function focusTab(cv, t, x, y, w, h, selected = false) {
+    const red = t.sel || t.accent;
+    const fill = selected ? 0.06 : 0.12;
+    const edge = selected ? 0.42 : 0.68;
+    cv.roundRect(x + 2, y + 5, w - 4, h - 10, 8, withAlpha(red, fill));
+    cv.strokeRoundRect(x + 2, y + 5, w - 4, h - 10, 8, 1, withAlpha(red, edge));
+}
+
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 const fmt = (v, d) => (isNum(v) ? v.toFixed(d || 0) : '--');
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -1028,7 +1038,7 @@ function stripes(cv, t, x, y, w) {
 }
 
 module.exports = {
-    BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, focusRow, rowDivider, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
+    BAR_H, TOP, BOTTOM, pageBottom, MARGIN, toMargin, frame, header, focusRow, focusTab, rowDivider, layer, onLayerDrop, panel, segBar, radial, needle, ring, bar, stat, readout,
     shiftLights, gear, chart, table, pill, tyres, gmeter, menuBar, stripes, button, segment, chip, nameCase, picked, halo, glyph, onColour, onConfirm, smooth, hold, niceStep,
     fmt, isNum, clamp, mix, zoneColor, withAlpha, ramp,
 };
