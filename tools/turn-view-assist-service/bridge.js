@@ -87,7 +87,9 @@ class Route {
 
 function control(socket, route) {
     let pending = '';
-    socket.setTimeout(2000, () => socket.destroy());
+    // The app keeps this control socket while the feature is enabled. The
+    // owner closes it on disable or shutdown, so an idle timeout would restart
+    // the bridge and decoder during normal use.
     socket.on('data', (bytes) => {
         pending += bytes.toString('utf8');
         const commands = pending.split('\n');

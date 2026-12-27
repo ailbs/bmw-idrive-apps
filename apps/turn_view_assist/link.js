@@ -51,7 +51,9 @@ class Link {
         if (now < this.retry) return;
         this.retry = now + 3000;
         const socket = this.socket = net.createConnection('/run/turn-view-assist.sock');
-        socket.setTimeout(1800, () => socket.destroy());
+        // The control socket is the enabled-session lease. Bridge replies and
+        // close/error events provide liveness, so idle periods must not expire
+        // the lease and cold-start the decoder on the next turn.
         socket.on('connect', () => { if (this.socket === socket) this.send('0'); });
         // The bridge returns one byte per line, in order. A late reply
         // for the previous display cannot confirm or reject the new one.

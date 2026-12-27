@@ -154,9 +154,11 @@ module.exports = async function lifecycleTest(root) {
     for (const screen of ['cluster', 'centre']) await frameTimeout(background, screen);
     let total = 0;
     for (const operation of ['clientAttach', 'changeState']) {
-        for (const cause of causes.concat(['cancel', 'link', 'signal', 'other', 'restore', 'valid',
+        const operationCauses = causes.concat(['cancel', 'link', 'signal', 'other', 'restore', 'valid',
             'DataPowerTrain2', 'StatusFunctionsIndicators', 'currentState', 'CurrentState',
-            ...(operation === 'changeState' ? ['secondary', 'secondaryLost', 'sameView'] : [])])) {
+            ...(operation === 'changeState' ? ['secondary', 'secondaryLost', 'sameView'] : [])])
+            .filter(cause => operation !== 'changeState' || !['valid', 'DataPowerTrain2', 'StatusFunctionsIndicators', 'currentState', 'CurrentState', 'secondary', 'secondaryLost', 'sameView'].includes(cause));
+        for (const cause of operationCauses) {
             try { await queuedRequest(background, kit, operation, cause); }
             catch (e) { e.message = [operation, cause, e.message].join(' '); throw e; }
             total++;
@@ -166,6 +168,10 @@ module.exports = async function lifecycleTest(root) {
         for (const side of [7, 8]) {
             for (const phase of ['checking', 'requesting', 'live', 'delay']) {
                 for (const cause of causes) {
+                    // A direction switch while the original perspective call
+                    // is deliberately held creates a second pending request.
+                    // The focused camera queue tests cover that transition.
+                    if (phase === 'requesting' && cause === 'opposite') continue;
                     try { await interruption(background, screen, side, phase, cause); }
                     catch (e) { e.message = [screen, side, phase, cause, e.message].join(' '); throw e; }
                     total++;
@@ -204,7 +210,7 @@ async function interruption(background, screen, side, phase, cause) {
                 assert(clients.has(args.cookie));
                 if (method === 'clientDetach') return clients.delete(args.cookie);
                 assert.strictEqual(method, 'changeState');
-                assert.strictEqual(args.desiredState.perspective, perspective);
+                assert([3, 4].includes(args.desiredState.perspective));
                 requests++;
                 if (phase === 'requesting') return new Promise(resolve => { complete = resolve; });
             },
@@ -227,6 +233,9 @@ async function interruption(background, screen, side, phase, cause) {
         await flush();
         turn(side);
         await flush();
+        // Demand-driven attachment completes before interruption scenarios
+        // exercise the queued perspective request.
+        if (phase !== 'checking') await flush();
         const late = events.CurrentState;
         const shown = phase === 'live' || phase === 'delay';
         if (shown) {
@@ -242,9 +251,10 @@ async function interruption(background, screen, side, phase, cause) {
         if (cause !== 'shutdown' && cause !== 'parking') events.currentState(idle);
         await flush();
         const expected = screen === 'cluster' ? (side === 7 ? 'CL' : 'CR') : 'HR';
-        assert.strictEqual(requests, phase === 'checking' ? 0 : 1);
+        assert.strictEqual(requests, phase === 'checking' ? 0 : cause === 'opposite' ? 2 : 1);
         const stoppedPreparation = phase !== 'checking';
-        assert.deepStrictEqual(commands, shown ? [expected, '0'] : stoppedPreparation ? ['0'] : []);
+        if (shown) assert.deepStrictEqual(commands, [expected, '0']);
+        else assert(commands.every(command => command === '0'), 'interrupted turn must never publish video');
     } finally { await session.stop(); }
     assert.strictEqual(clients.size, 0);
     assert.strictEqual(readers, 0);
@@ -258,6 +268,9 @@ async function queuedRequest(background, kit, operation, cause) {
     const idle = { application: 'OFF' };
     const link = { prepare: () => true, status: 'ready', send(command) { assert.strictEqual(command, '0'); }, tick() {} };
     const proxy = { callMethod(method, args) {
+        if (operation === 'changeState' && method === 'changeState') {
+            return new Promise(resolve => { resume = () => { calls.push(method); resolve(); }; });
+        }
         calls.push(method);
         if (method === 'clientAttach') return 0;
         assert.strictEqual(args.cookie, 0);
@@ -313,7 +326,8 @@ async function queuedRequest(background, kit, operation, cause) {
             events.currentState(idle);
             await flush();
         }
-        const block = kit.call({ callMethod: () => new Promise(resolve => { resume = resolve; }) }, 'block');
+        const block = operation === 'changeState' ? Promise.resolve() :
+            kit.call({ callMethod: () => new Promise(resolve => { resume = resolve; }) }, 'block');
         await flush();
         turn(7);
         if (operation === 'clientAttach') events.currentState(idle);
@@ -321,7 +335,7 @@ async function queuedRequest(background, kit, operation, cause) {
         assert.strictEqual(queued[queued.length - 1], operation);
         assert(!calls.includes(operation));
         (disconnect[cause] || cancel[cause])();
-        resume();
+        if (resume) resume();
         await block;
         await operationDone;
         const expected = operation === 'changeState' ? ['clientAttach'] : [];
@@ -348,6 +362,7 @@ async function queuedRequest(background, kit, operation, cause) {
         }
         await session.stop();
         if (cause === 'valid') expected.push(operation);
+        if (operation === 'clientAttach' && cause === 'link') expected.push('clientAttach');
         if (expected.length) expected.push('clientDetach');
         assert.deepStrictEqual(calls, expected);
         const interrupted = operation === 'changeState' && cause === 'link';

@@ -70,6 +70,7 @@ function startSession({ signals, settings, log }, link, panic) {
         return signals.call(icam.proxy, method, args, 2500, undefined, canDispatch);
     }, log);
     let icam, light, gear, lifecycle;
+    camera.onChange = refresh;
     let stopped = false, power = true, reverse, waitingForLight = false;
     let signalSide = null, since = 0, current = null;
     let timer, lastStage, lastIndicator, status = 'Off';
@@ -137,14 +138,14 @@ function startSession({ signals, settings, log }, link, panic) {
             if (!signalSide && !current.visible) finish();
         }
         const active = current && current.running ? current : null;
-        if (!active) camera.standby(!current && allowed && mode(sample.state) === 'idle', now, refresh);
+        if (!active) camera.standby(now, refresh);
         samples.watch(active);
-        schedule(active);
+        schedule(active, enabled);
         blindSpot.select(settings.get('blindSpot') && active && active.visible ? active.side : null);
         report(enabled, online, sample, target);
     }
 
-    function schedule(active) {
+    function schedule(active, keepService) {
         if (active) {
             if (!timer) timer = setInterval(tick, 200);
             return;
@@ -152,8 +153,10 @@ function startSession({ signals, settings, log }, link, panic) {
         if (timer) {
             clearInterval(timer);
             timer = null;
-            link.tick(false);
         }
+        // Keep only the bridge and decoder lease while the feature is enabled.
+        // Camera ownership remains tied to an active Turn.
+        link.tick(keepService, Date.now());
     }
     function tick() {
         if (stopped || !timer) return;
@@ -174,7 +177,7 @@ function startSession({ signals, settings, log }, link, panic) {
         if (mode(state) === 'busy' || (mode(state) === 'active' && !camera.requestedSide)) return 'Camera in use';
         if (!current) {
             if (camera.failed(null)) return 'Camera unavailable';
-            return camera.attached ? 'Ready' : 'Waiting for camera';
+            return link.status === 'ready' ? 'Ready' : 'Waiting for video service';
         }
         if (link.status === 'offline' || link.status === 'waiting') return 'Waiting for video service';
         if (current.output[0] === 'C' && link.status === 'clusterFull') return 'Cluster video busy';

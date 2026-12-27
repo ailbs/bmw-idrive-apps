@@ -88,18 +88,20 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         events.currentState(cachedParking ? parking : idle);
         await flush();
         now += cachedParking ? 10000 : 100;
-        assert.strictEqual(attempts, cachedParking ? 0 : 1);
-        assert.strictEqual(opens, 0);
+        assert.strictEqual(attempts, 0, 'idle service warm-up must not attach the camera');
+        assert.strictEqual(opens, 1, 'enabled session opens one warm video service lease');
         assert.strictEqual(reads, 0);
         turn(7);
         await flush();
         if (lateFailure) {
+            if (!rejectWarmup) await step();
+            assert(rejectWarmup, 'late warm-up must issue one demand-driven attach');
             rejectWarmup(new Error('starting up'));
             await flush();
         }
         if (cachedParking) {
             assert.strictEqual(ticks.size, 0, 'no heartbeat during parking recheck');
-            assert.strictEqual(opens, 0, 'video opened before parking was checked');
+            assert.strictEqual(opens, 1, 'warm service lease exists before parking is checked');
             assert.strictEqual(reads, 1, 'stale parking must be checked on a new turn');
         }
         let side = 3;
@@ -113,32 +115,29 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
                 await step();
                 settings.sides = 'right'; change('sides');
                 settings.sides = 'both'; change('sides');
-                assert.strictEqual(opens, 0, 'settings cannot revive a skipped turn');
+                assert.strictEqual(opens, 1, 'settings cannot restart the warm service lease');
                 turn(0);
             } else {
                 turn(0);
                 events.currentState(idle); // Reply to the cancelled check.
             }
             await step();
-            assert.strictEqual(opens, 0);
+            assert.strictEqual(opens, 1);
             assert.deepStrictEqual(requests, []);
             assert.strictEqual(ticks.size, 0);
             side = 4;
             turn(8);
         }
-        if (failures === 2) {
-            events.currentState(idle);
-            await flush();
-            if (connected) link.status = 'ready';
-            await step();
-            turn(7);
-            await step();
-            assert.strictEqual(attempts, 2, 'one warm-up and one registration for this turn');
-            assert.deepStrictEqual(requests, []);
-            assert(!connected);
-            turn(0);
-            await flush();
-            turn(7); // Same direction, distinct turn.
+        if (failures || lateFailure) {
+            // A failed attach belongs to the current signal. A fresh OFF/ON
+            // pair grants a new demand-driven camera request.
+            const retries = failures + Number(!!lateFailure);
+            for (let i = 0; i < retries; i++) {
+                turn(0);
+                await flush();
+                turn(7);
+                await step();
+            }
         }
         events.currentState(idle);
         await flush();
@@ -167,7 +166,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         turn(0);
         events.DataPowerTrain2({ statusGearSelectionDrive: 'R' });
         await flush();
-        assert(!connected);
+        assert(connected, 'reverse releases the camera but keeps the enabled video service warm');
         assert.deepStrictEqual(released, [attempts], 'reverse must release only the registered client');
         assert.strictEqual(ticks.size, 0);
     } finally {

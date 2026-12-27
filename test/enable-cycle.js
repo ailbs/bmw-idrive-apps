@@ -76,7 +76,7 @@ module.exports = async function enableCycle(root) {
         active.get('DataPowerTrain2')({ statusGearSelectionDrive: 'P' });
         active.get('currentState')({ application: 'OFF' });
         await flush();
-        assert.deepStrictEqual(calls, ['clientAttach']);
+        assert.deepStrictEqual(calls, [], 'idle enable must not attach the camera');
         active.get('StatusFunctionsIndicators')(7);
         assert.strictEqual(timers.size, 1);
         const oldTick = [...timers][0];
@@ -141,7 +141,7 @@ async function standby(background, timers) {
         status: 'offline',
         tick(on) {
             connected = on;
-            if (on) beats++;
+            if (on) { beats++; this.status = 'ready'; }
             else this.status = 'offline';
         },
         prepare() { return true; },
@@ -180,7 +180,7 @@ async function standby(background, timers) {
     const quiet = () => {
         assert.strictEqual(timers.size, 0);
         assert.strictEqual(readers, 0);
-        assert.strictEqual(connected, false);
+        assert.strictEqual(connected, settings.enabled);
     };
     try {
         Date.now = () => now;
@@ -194,6 +194,10 @@ async function standby(background, timers) {
         events.currentState(idle);
         await flush();
         assert.strictEqual(session.snapshot().status, 'Ready');
+        assert.deepStrictEqual(calls, [], 'idle service warm-up must not attach the camera');
+        turn(7);
+        await flush();
+        assert.deepStrictEqual(calls, ['clientAttach']);
         // A failed release must finish once, even with no more vehicle events.
         failRelease = true;
         gear('R');
@@ -208,11 +212,16 @@ async function standby(background, timers) {
         await advance(1);
         quiet();
         assert.deepStrictEqual(releases, [1, 1]);
-        assert.strictEqual(client, 2);
+        assert.strictEqual(client, 1);
         assert.strictEqual(session.snapshot().status, 'Ready');
         assert.strictEqual(alarms.size, 0);
         assert.deepStrictEqual(warnings, ['clientDetach: transient']);
         warnings.length = 0;
+        // Reconnect the camera only for a real new turn before testing final
+        // shutdown release. Idle service warm-up never creates this client.
+        turn(7);
+        await flush();
+        assert.strictEqual(client, 2);
         // Disabling with a failed final detach must leave no background retry.
         failRelease = true;
         settings.enabled = false;
@@ -245,9 +254,10 @@ async function standby(background, timers) {
             turn({ activeFunctionIndicateDirection: 7, controlIndicateDirection: 0 });
             await flush();
             quiet();
-            assert.strictEqual(beats, 0);
-            assert.strictEqual(reads.length, 0);
+            assert(connected, 'enabled session keeps video service warm');
             assert(!calls.includes('changeState'));
+            assert.strictEqual(calls.filter(method => method === 'clientAttach').length, 2,
+                'busy camera samples must not add an idle camera client');
             turn(0);
             await flush();
         }
@@ -258,15 +268,16 @@ async function standby(background, timers) {
         turn({ controlIndicateDirection: 3 });
         await flush();
         quiet();
-        assert.strictEqual(beats, 0);
-        assert.strictEqual(reads.length, 0);
+        assert(connected, 'enabled session keeps video service warm');
+        assert.strictEqual(calls.filter(method => method === 'clientAttach').length, 2);
         gear('P');
         await flush();
+        reads.length = 0;
         turn(7); turn(7);
         await flush();
         assert.strictEqual(timers.size, 1);
         assert.strictEqual(readers, 1);
-        assert.strictEqual(beats, 1);
+        assert(connected, 'first turn reuses the warm video service');
         assert.deepStrictEqual(reads, [{ fresh: true }]);
         const tick = [...timers][0];
         link.status = 'ready';
@@ -281,19 +292,19 @@ async function standby(background, timers) {
         assert.strictEqual(session.snapshot().status, 'Closing soon');
         now += 200; tick();
         assert.strictEqual(reads.length, 2);
-        assert.strictEqual(beats, 6);
+        assert(connected);
         gear('R');
         await flush();
         quiet();
         assert.strictEqual(calls.pop(), 'clientDetach');
         now += 30000; tick();
         assert.strictEqual(reads.length, 2);
-        assert.strictEqual(beats, 6);
+        assert(connected);
         events.currentState(idle);
         gear('P');
         await flush();
         turn(7);
-        assert.strictEqual(beats, 7);
+        assert(connected);
         assert.strictEqual(reads.length, 3);
         link.status = 'ready';
         await flush();
@@ -308,7 +319,7 @@ async function standby(background, timers) {
         events.currentState(idle);
         await flush();
         turn(7);
-        assert.strictEqual(beats, 8, 'parking during delayed hide must not block the next turn');
+        assert(connected, 'parking during delayed hide must not stop the video service');
         turn(0);
         await flush();
         quiet();
@@ -376,13 +387,15 @@ async function standby(background, timers) {
         failRelease = true;
         gear('R');
         await flush();
-        assert.strictEqual(alarms.size, 1);
+        // The occupied XView3D sample prevented a camera attach, so there is
+        // no client release to retry in this branch.
+        assert.strictEqual(alarms.size, 0);
         const count = releases.length;
         await session.stop();
-        assert.strictEqual(alarms.size, 0, 'shutdown cancels the pending retry');
+        assert.strictEqual(alarms.size, 0, 'shutdown cancels all retry alarms');
         await advance(3000);
-        assert.strictEqual(releases.length, count + 1, 'only the final detach on shutdown');
-        assert.deepStrictEqual(warnings, ['clientDetach: transient']);
+        assert.strictEqual(releases.length, count);
+        assert.deepStrictEqual(warnings, []);
         console.log('OK: standby release retry, parking timeout, cold video start, polling, hold and reverse cleanup');
     } finally {
         Date.now = clock;

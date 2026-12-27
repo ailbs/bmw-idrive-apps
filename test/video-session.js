@@ -249,8 +249,9 @@ async function drive(background, screen, scenario) {
                 assert(logs.includes('Indicators active=9 control=8 side=both'));
                 assert.strictEqual(route.command, '0');
                 await flush();
-                // Once the camera reports OFF, only the idle registration returns.
-                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach', 'clientAttach']);
+                // Once the camera reports OFF, the client is released and
+                // remains detached until a new real turn.
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
                 return;
             }
             if (scenario === 'sameSideResume') {

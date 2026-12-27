@@ -1,8 +1,8 @@
 'use strict';
 const { VIEW } = require('./camera-state');
 
-// One ICAM client per enabled session. The owner of an operation is the Turn
-// that started it, or null for idle warm-up. Video readiness never changes it.
+// One ICAM client per active Turn. The video service may stay warm while idle,
+// but camera ownership remains demand-driven. Video readiness never changes it.
 class Camera {
     constructor(call, log) {
         this.call = call;
@@ -26,10 +26,10 @@ class Camera {
     failed(turn) {
         return this.failure === turn;
     }
-    // Without an active turn there is no heartbeat. Wake the session on
+    // Without an active turn there is no camera client. Wake the session on
     // completion or at the existing release deadline, never by polling.
-    standby(keepWarm, now, refresh) {
-        this.maintain(null, keepWarm, now);
+    standby(now, refresh) {
+        this.maintain(null, false, now);
         this.onStandbyChange = refresh;
         if (!this.pending && this.retryReleaseAt !== null) {
             this.retryTimer = setTimeout(refresh, this.retryReleaseAt - Date.now());
@@ -42,7 +42,10 @@ class Camera {
     }
     settled(notify) {
         this.queued = this.pending = null;
-        if (notify && this.onStandbyChange) this.onStandbyChange();
+        if (notify) {
+            const wake = this.onChange || this.onStandbyChange;
+            if (wake) wake();
+        }
     }
     // Reconcile the client before issuing any perspective change. A queued
     // acquisition loses permission permanently when its original turn ends.

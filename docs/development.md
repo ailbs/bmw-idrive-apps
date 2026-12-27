@@ -31,6 +31,19 @@ The [withdrawal tests](../native/test/withdraw.js) hold an in-flight frame using
 
 The [cluster tests](../native/test/cluster_output.cpp) use a local renderer to exercise layer visibility, reconnects, map contention, withdrawal and stalled readers with both whole frames and shared slots. The [shared-slot test](../native/test/cluster_shm.cpp) exercises descriptor transfer, mapped pixels, slot reuse and fallback. On macOS it substitutes an unlinked temporary file for Linux's sealed memfd. Run on Linux to validate the actual allocator and seals. Verify socket permissions, map restoration, BC changes and original camera priority separately while parked.
 
+## Lifecycle comparison
+
+The IterioDev pattern keeps the video process alive and turns the picture on and off. This project keeps the existing socket activation boundary but retains the app's control socket while the feature is enabled. The camera remains on demand.
+
+| Path | Bridge and decoder | Camera client | Expected cold-start work |
+| --- | --- | --- | --- |
+| Feature disabled | stopped after the normal service shutdown grace period | detached | none |
+| Enabled idle | control link and decoder remain connected, command `0` | detached | none before a turn |
+| First turn after enable | already connected | attach and request perspective | camera call plus native stream initialization |
+| Next turn while enabled | already connected | detach then attach again | camera call plus native stream initialization |
+
+The local regression measures these transitions and confirms that enabled idle has no `clientAttach`, while the first turn has exactly one attach and the end of the turn has one detach. Run `npm run bench:lifecycle` for a host-only control-link comparison. It reports median and p95 for creating and closing a link on every iteration versus reusing one link, plus socket counts. It excludes BMW SOME/IP, AVB, MSDK decode and renderer work, so it demonstrates avoided lifecycle work rather than vehicle latency. On the head unit, compare the QR log with the two service journals to measure the real stages.
+
 ## Driving scenarios
 
 Run `npm test` against the staged application. These tests simulate vehicle events and display acknowledgements. They do not replace the parked checks below.
@@ -38,7 +51,7 @@ Run `npm test` against the staged application. These tests simulate vehicle even
 | Scenarios | Regression coverage |
 | --- | --- |
 | Cold video connection, early and late warm-up failures, failed registration followed by a new turn, missing parking exit, cancellation, parking and live read errors | [Driving](../test/driving.js) |
-| Disabled boot, rapid enable cycles, idle resource counts, release retry and shutdown, delayed hide, reverse and parking check deadlines | [Enable cycles](../test/enable-cycle.js) |
+| Disabled boot, rapid enable cycles, warm bridge/decoder lease, no idle camera attach, release retry and shutdown, delayed hide, reverse and parking check deadlines | [Enable cycles](../test/enable-cycle.js) |
 | Real Kit queue, cancellation at dispatch, late replies, client release, sleep and shutdown | [Lifecycle](../test/lifecycle.js) |
 | Both displays, same-side indicator updates, hazard cancellation, cold decoder preparation, view conflicts, interrupted streams, side switches, deadlines and retries | [Video sessions](../test/video-session.js) |
 | Indicator field precedence, delayed hide, menu controls, display placement, session routing, languages and packaging | [Application](../test/run.js) and [screens](../test/screens.js) |
@@ -55,7 +68,7 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.3 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.4 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
@@ -72,7 +85,7 @@ Both video services send standard output and errors to the system journal. After
 journalctl -u turn-view-assist.service -u turn-view-assist-decoder.service -n 100 --no-pager
 ```
 
-Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
+Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. The enabled-session lease is expected to be ready before a new turn. Compare that stage separately from camera attach, native stream initialization, first packet, first decoded frame and visible video. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
 
 ## Before a release
 

@@ -162,10 +162,12 @@ class Turn {
                 this.phase = 'checking';
             }
         }
-        // Keep an attached warm client while the bridge starts. Dispatch a
-        // new turn's registration only while its video connection is ready.
-        const available = idle && (ready || camera.attached);
-        if (!camera.maintain(this, available, now) || !ready || !checked) return;
+        // Attach the camera only for this active turn. The bridge may already
+        // be warm, but camera ownership never crosses an idle boundary.
+        // Camera ownership is granted by the active turn and can be acquired
+        // while the already-warm video service finishes its handshake.
+        // Publishing still waits for both service readiness and camera state.
+        if (!camera.maintain(this, idle, now) || !ready || !checked) return;
         if (this.phase === 'checking') {
             this.phase = 'preparing';
             this.started = now;

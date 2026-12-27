@@ -1,6 +1,6 @@
 {
   "name": "turn-view-assist",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "author": "ailbs",
   "license": "MIT",
@@ -9,6 +9,7 @@
     "test:simulator": "node simulator/test.js",
     "preview": "python3 kit/tools/build.py turn_view_assist --preview-only",
     "test:native": "make -C native test",
-    "test": "python3 -m unittest discover -s test && npm run preview && node test/run.js"
+    "test": "python3 -m unittest discover -s test && npm run preview && node test/run.js",
+    "bench:lifecycle": "node test/lifecycle-benchmark.js"
   }
 }

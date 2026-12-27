@@ -346,12 +346,17 @@ async function sessionTest() {
         callbacks.currentState(idle);
         await wait(5);
         assert.strictEqual(opened, 0, 'idle must not poll');
+        assert.deepStrictEqual(calls, [], 'idle must not attach the camera');
+        assert.strictEqual(session.snapshot().status, 'Ready');
         callbacks.StatusFunctionsIndicators(8);
         await wait(5);
         // The proxy is still OFF. Only a matching, active ECU view confirms.
         callbacks.CurrentState({ application: 'DR_STANDBY', perspective: 4 });
         assert.deepStrictEqual(commands, []);
         callbacks.CurrentState(active(4));
+        await wait(5);
+        callbacks.CurrentState(active(4));
+        await wait(5);
         assert.deepStrictEqual(commands, ['CR']);
         link.status = 'clusterFull';
         callbacks.StatusFunctionsIndicators(8);
@@ -400,7 +405,17 @@ async function sessionTest() {
         await wait(5);
         callbacks.StatusFunctionsIndicators(7);
         await wait(5);
+        // The first signal only creates the demand-driven camera client. Do
+        // not feed an active camera state until the next signal attempt.
+        callbacks.StatusFunctionsIndicators(0);
+        await wait(5);
+        callbacks.currentState(idle);
+        callbacks.StatusFunctionsIndicators(7);
+        await wait(5);
+        callbacks.currentState(idle);
+        await wait(5);
         callbacks.currentState(active(3));
+        await wait(5);
         assert.strictEqual(commands.pop(), 'HR');
         panic(true);
         assert.strictEqual(commands.pop(), '0');
@@ -418,7 +433,10 @@ async function sessionTest() {
             assert.strictEqual(opened, closed);
             callbacks.StatusFunctionsIndicators(8);
             await wait(5);
+            callbacks.currentState(idle);
+            await wait(5);
             callbacks.CurrentState(active(4));
+            await wait(5);
             assert.strictEqual(commands.pop(), 'HR', cause);
             if (cause === 'offline') xview.available = false;
             if (cause === 'parking') callbacks.CurrentState({ application: 'RFK' });
@@ -448,7 +466,7 @@ async function pendingReaderTest() {
     let socket;
     const events = {}, writes = [], calls = [], readers = [];
     let change, pendingReplies = 0;
-    const config = { enabled: true, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
+    const config = { enabled: false, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
     net.createConnection = () => {
         socket = new EventEmitter();
         socket.setTimeout = () => {};
@@ -478,6 +496,10 @@ async function pendingReaderTest() {
             socket.emit('data', bytes);
         };
         assert.strictEqual(socket, undefined);
+        config.enabled = true;
+        change('enabled');
+        await wait(5);
+        assert(socket, 'enabled session keeps the video service lease warm');
         events.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
         const turn = events.StatusFunctionsIndicators;
         let closed = 0;
@@ -600,10 +622,12 @@ function frameTest() {
     data(Buffer.from('04'));
     assert(route.ready);
     const ctl = new EventEmitter();
-    ctl.setTimeout = socket.setTimeout;
+    let controlTimeouts = 0;
+    ctl.setTimeout = () => { controlTimeouts++; };
     ctl.write = socket.write;
     ctl.destroy = socket.destroy;
     control(ctl, route);
+    assert.strictEqual(controlTimeouts, 0, 'idle control lease must not expire');
     ctl.emit('data', Buffer.from('C'));
     ctl.emit('data', Buffer.from('L\nCL\n'));
     assert.strictEqual(events.pop(), 'R');
@@ -813,6 +837,8 @@ function packaging() {
             assert.deepStrictEqual(entries, [key + '=journal'], name + ' ' + key);
         }
     }
+    const bridge = fs.readFileSync(path.join(dir, 'bridge.js'), 'utf8');
+    assert(!bridge.includes('socket.setTimeout('), 'bridge control lease must remain warm while enabled');
     const unit = fs.readFileSync(path.join(dir, 'turn-view-assist-decoder.service'), 'utf8');
     assert(unit.includes('ExecStart=/var/opt/turn-view-assist-service/current/turn-view-assist-decoder '));
     assert(tool.files.some((f) => f.path === 'turn-view-assist-decoder' && f.mode === '0755'));
