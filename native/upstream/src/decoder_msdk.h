@@ -135,11 +135,15 @@ struct VideoFrame {
     /* The part of the output it is (Decoder::set_part), w x h its size;
      * unset: the whole output. */
     OutputPart part;
+    /* Local extension: independent timestamp check after VPP scaling. */
+    int32_t output_held = -1;
+    uint16_t source_w = 0, source_h = 0;  /* input before scaling */
 };
 
 class Decoder {
 public:
     using FrameSink = std::function<void(const VideoFrame &)>;
+    using UnitSink = std::function<void(uint32_t serial, const uint8_t *data, size_t size)>;
     /* An SPS NAL unit from its header byte, without a start code. */
     using SpsSink = std::function<void(const uint8_t *nal, size_t len)>;
     static const int kFailLimit = 30;
@@ -217,6 +221,10 @@ public:
     /* Whether the current or last sequence outputs in display order. */
     bool display_order() const;
 
+    /* Local extension: observe the actual submitted access unit and the
+     * serial that held() uses. Serial 1 starts a new decode sequence. */
+    void on_unit(UnitSink sink) { unit_sink_ = std::move(sink); }
+
     /* Called with each SPS of an access unit the decoder takes, from
      * feed() and flush(). */
     void on_sps(SpsSink sink) { sps_sink_ = std::move(sink); }
@@ -225,6 +233,7 @@ private:
     struct State;
     std::unique_ptr<State> s_;
     SpsSink sps_sink_;
+    UnitSink unit_sink_;
     OutputPart part_;
 };
 

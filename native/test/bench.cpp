@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
     for (size_t j = 0; j < atlas.size(); ++j) atlas[j] = (j * 197) ^ (j >> 7);
 
     const uint32_t header = display::Centre | 1;
-    if (!sendAll("SC04", 4)) return 1;
+    if (!sendAll("SC05", 4)) return 1;
     const auto start = std::chrono::steady_clock::now();
     const auto cpu = std::clock();
     for (int i = 0; i < frames; ++i) {

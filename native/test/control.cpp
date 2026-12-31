@@ -10,7 +10,7 @@ int main() {
     using display::Control;
     using display::ClusterState;
     using Result = Control::Result;
-    // SC04 interop with frames.js, including the last valid request ID.
+    // SC05 interop with frames.js, including the last valid request ID.
     constexpr int32_t id = 0x07ffffff;
     static_assert(display::clusterReply(id, ClusterState::Waiting, false) == 0x07ffffff, "R");
     static_assert(display::clusterReply(id, ClusterState::Visible, false) == 0x17ffffff, "V");
@@ -25,6 +25,8 @@ int main() {
     assert(lease.brightness(1001000) == 1 && lease.brightness(1201000) == 0);
     const Command stop{}, prepare{-18, 0, 0, 0, 0}, next{18, 0, 0, 0, 0};
     const Command centre{17, 42, 'L', '1', 0}, cluster{17, 0, 'R', '2', 90};
+    const Command left{-19, 0, 0, 0, 0, 'L'}, fusedCentre{19, 42, 0, 0, 0, 'L'};
+    const Command right{-20, 0, 0, 0, 0, 'R'}, fusedCluster{20, 0, 'R', '2', 1, 'R'};
     int fd[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
     auto push = [&](const Command &cmd) {
@@ -39,15 +41,17 @@ int main() {
 
     // Both displays drain the entire burst before a ready picture is inspected.
     assert(input.drain(apply) == Result::Empty && seen.empty());
-    for (const auto &view : {centre, cluster}) {
-        for (const auto &change : {stop, prepare, next, centre}) {
+    for (const auto &view : {centre, cluster, fusedCentre, fusedCluster}) {
+        for (const auto &change : {stop, prepare, next, centre, left, right}) {
             seen.clear();
             push(view);
-            push({view.id, view.bridge, 0, 0, 0});
+            push({view.id, view.bridge, 0, 0, 0, view.fusion});
             push(change);
             assert(input.drain(apply) == Result::Empty);
             assert(seen.size() == 3 && seen[0].bridge == view.bridge && seen[0].side == view.side);
             assert(seen[0].level == view.level && seen[0].phase_ms == view.phase_ms);
+            assert(seen[0].fusion == view.fusion && seen[1].fusion == view.fusion);
+            assert(seen[2].fusion == change.fusion);
             assert(!seen[1].side && seen[1].bridge == view.bridge);
             assert(seen[2].id == change.id && seen[2].bridge == change.bridge);
         }
@@ -73,8 +77,14 @@ int main() {
 
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fd) == 0);
     Control invalid(fd[0]);
-    push({17, 0, 'R', '2', 400});
-    assert(invalid.drain(apply) == Result::Error);
+    const Command malformed[] = {
+        {17, 0, 'R', '2', 400}, {17, 0, 'R', '2', 10, 'L'},
+        {0, 0, 0, 0, 0, 'R'}, {-17, 42, 0, 0, 0, 'R'}, {-17, 0, 0, 0, 0, 'X'},
+    };
+    for (const auto &cmd : malformed) {
+        push(cmd);
+        assert(invalid.drain(apply) == Result::Error);
+    }
     close(fd[0]);
     close(fd[1]);
 

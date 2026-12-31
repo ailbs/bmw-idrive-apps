@@ -2,13 +2,15 @@
 const assert = require('assert');
 const path = require('path');
 const EventEmitter = require('events');
+const { mosaic, idle } = require('./camera-fixture');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 module.exports = async function driving(root) {
     const { background } = require(path.join(root, 'session'));
     const cases = {
         'cold start': {},
-        'read failure while visible': { liveReadFailure: true },
+        'read failure while visible': { liveReadFailure: 'once' },
+        'persistent read failure': { liveReadFailure: 'persistent' },
         'failed warm-up': { failures: 1 },
         'warm-up failed after signalling': { lateFailure: true },
         'new turn after failed registration': { failures: 2 },
@@ -30,7 +32,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
     const clock = Date.now, interval = global.setInterval, clear = global.clearInterval;
     let rejectWarmup, change, onReadError, now = clock(), opens = 0, connected = false, attempts = 0, reads = 0;
     const ticks = new Set(), events = {}, requests = [], pictures = [], released = [];
-    const idle = { application: 'OFF' }, parking = { application: 'TOPREARVIEW' };
+    const parking = { application: 'TOPREARVIEW' };
     const settings = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 2 };
     const link = {
         status: 'offline',
@@ -66,7 +68,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
                 return attempts;
             }
             if (method === 'clientDetach') released.push(args.cookie);
-            if (method === 'changeState') requests.push(args.desiredState.perspective);
+            if (method === 'changeState') requests.push(args.desiredState);
         },
     };
     async function step() {
@@ -104,7 +106,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
             assert.strictEqual(opens, 1, 'warm service lease exists before parking is checked');
             assert.strictEqual(reads, 1, 'stale parking must be checked on a new turn');
         }
-        let side = 3;
+        let expected = 'CLFL';
         if (stillParked || readFailed || cancel) {
             if (!cancel) {
                 if (readFailed) onReadError('currentState');
@@ -125,7 +127,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
             assert.strictEqual(opens, 1);
             assert.deepStrictEqual(requests, []);
             assert.strictEqual(ticks.size, 0);
-            side = 4;
+            expected = 'CRFR';
             turn(8);
         }
         if (failures || lateFailure) {
@@ -148,17 +150,33 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         await step();
         await step();
         assert.strictEqual(attempts, 1 + failures + Number(!!lateFailure));
-        assert.deepStrictEqual(requests, [side]);
+        assert.deepStrictEqual(requests, [mosaic]);
         assert.deepStrictEqual(pictures, []);
-        events.currentState({ application: 'DR_ACTIVE', perspective: side });
+        events.currentState(mosaic);
         await step();
-        assert.deepStrictEqual(pictures, [side === 3 ? 'CL' : 'CR']);
+        assert.deepStrictEqual(pictures, [expected]);
         assert.strictEqual(session.snapshot().status, 'Live video');
         if (liveReadFailure) {
-            await step();
-            assert.strictEqual(reads, 2, 'first periodic read after the initial check');
+            assert.strictEqual(reads, 2, 'initial and post-acceptance camera reads');
+            for (let i = 0; i < 3; i++) await step();
+            assert.strictEqual(reads, 3, 'first periodic read after the camera request');
+            events.CurrentState(idle); // keep the secondary fresh throughout this check
             onReadError('currentState');
             await step();
+            assert.strictEqual(reads, 4, 'one early retry on the next heartbeat');
+            if (liveReadFailure === 'once') events.currentState(mosaic);
+            else onReadError('currentState');
+            for (let i = 0; i < 4; i++) await step();
+            assert.strictEqual(reads, 4, 'no retry loop');
+            assert.strictEqual(session.snapshot().status, 'Live video');
+            await step(); // two seconds after the original authorization
+            assert.strictEqual(requests.length, 1, 'a read retry never reacquires the camera');
+            if (liveReadFailure === 'persistent') {
+                assert.strictEqual(session.snapshot().status, 'Camera unavailable');
+                assert.deepStrictEqual(released, [attempts]);
+                assert.strictEqual(ticks.size, 0);
+                return;
+            }
             assert.strictEqual(session.snapshot().status, 'Live video');
             assert.deepStrictEqual(released, []);
             assert(connected);

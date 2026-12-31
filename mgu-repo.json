@@ -29,11 +29,11 @@
       "id": "turn-view-assist-service",
       "path": "tools/turn-view-assist-service",
       "title": "Turn View Assist Video Service",
-      "description": "Routes live Surround View video to the selected display. Includes the camera decoder. Requires both renderers.",
+      "description": "Shows the area beside and behind the car in one view on the instrument cluster or centre screen. Includes the video decoder. Both display services are required.",
       "texts": {
         "zh-CN": {
           "title": "转向辅助视频服务",
-          "description": "为转向辅助解码实时视频，并将画面显示在所选屏幕上。"
+          "description": "将车旁和车后的画面合在一起，显示在仪表盘或中控屏上。服务自带解码器，需同时安装两块屏幕的显示服务。"
         }
       },
       "mguHmi": [

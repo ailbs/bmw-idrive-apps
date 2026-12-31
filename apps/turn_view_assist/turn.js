@@ -1,5 +1,5 @@
 'use strict';
-const { VIEW, MAX_AGE_MS, mode, isParkingView } = require('./camera-state');
+const { MAX_AGE_MS, mode, grantFor, isParkingView } = require('./camera-state');
 const { displayCommand } = require('./link');
 
 const STAGE_MS = 3000;
@@ -31,6 +31,7 @@ class Turn {
             (this.reason !== 'cluster' || target === 'cluster');
     }
     start(samples, icam, now, refresh) {
+        this.icam = icam;
         if (isParkingView(samples.primary)) {
             if (!icam.refresh || now - samples.at < MAX_AGE_MS) return this.block('parking');
             // No video socket, secondary reader or heartbeat during this one read.
@@ -45,23 +46,27 @@ class Turn {
         }
     }
     onReadError(refresh) {
-        // Only a failed parking check ends the turn. A missed periodic
-        // reading does not invalidate an already confirmed view.
-        if (this.phase !== 'verifying') return;
-        this.block('parking');
-        refresh();
+        if (this.phase === 'verifying') {
+            this.block('parking');
+            refresh();
+        } else if ((this.phase === 'showing' || this.phase === 'holding') && !this.readRetried) {
+            // Retry once on the next heartbeat, without extending the grant.
+            this.readRetried = true;
+            this.nextRead = 0;
+        }
     }
     received(value, now) {
         this.waiting = false;
+        this.readRetried = false;
         if (this.phase !== 'verifying') return;
         clearTimeout(this.timer);
         if (now >= this.deadline || mode(value) !== 'idle') return this.block('parking');
         this.phase = 'checking';
     }
-    poll(icam, now) {
-        if (icam.refresh && now >= this.nextRead) {
+    poll(now) {
+        if (this.icam.refresh && now >= this.nextRead) {
             this.nextRead = now + POLL_MS;
-            icam.refresh();
+            this.icam.refresh();
         }
         this.link.tick(true, now);
     }
@@ -125,35 +130,39 @@ class Turn {
             camera.maintain(this, false, now);
             return;
         }
-        const status = mode(sample.state);
-        const idle = status === 'idle';
         if (this.phase === 'checking' || this.phase === 'preparing') {
-            return this.prepare(camera, idle, ready, !this.waiting && sample.checked, now);
+            return this.prepare(camera, mode(sample.state) === 'idle', ready, !this.waiting && sample.checked, now);
         }
         // A retry is part of the original grant. Conflicting views, lost
         // ownership or an unexpected application terminate that grant.
         if (!camera.owns(this)) return this.block();
-        const match = status === 'active' && sample.state.perspective === VIEW[this.side];
-        if (this.phase === 'requesting') {
-            if (!idle && !match) return this.block();
-            return this.confirm(camera, sample, match, target, now, this.size);
-        }
-        if (!match) return this.block();
+        const grant = grantFor(sample, camera.accepted, now);
+        if (this.phase === 'requesting') return this.confirm(camera, sample, grant, target, now);
+        if (grant !== 'confirmed') return this.block();
         this.show(target, now, this.size);
     }
-    confirm(camera, sample, match, target, now, size) {
-        if (!match && now >= this.deadline) {
+    confirm(camera, sample, grant, target, now) {
+        if (grant === 'busy' || grant === 'unknown') return this.block();
+        if (now >= this.deadline) {
             this.log.warn('Camera confirmation timeout ' + this.side + ' after ' + STAGE_MS + ' ms');
             return this.block();
         }
-        const fresh = camera.acceptedAt !== null && sample.sampledAt > camera.acceptedAt &&
+        const canRetry = grant === 'idle' && sample.checked;
+        const accepted = camera.accepted;
+        const fresh = accepted && sample.sampledAt > accepted.at &&
             now - sample.sampledAt < MAX_AGE_MS;
-        if (!camera.maintain(this, true, now, !match && sample.checked, fresh)) return;
-        if (match) {
+        if (!camera.maintain(this, true, now, canRetry, fresh)) return;
+        if (grant === 'confirmed') {
             this.log.info('Video display authorized ' + this.side + ' elapsed_ms=' + (now - this.started));
             this.phase = 'showing';
-            this.show(target, now, size);
-        } else if (!camera.retried && sample.checked && fresh && now - camera.acceptedAt >= POLL_MS) {
+            this.show(target, now, this.size);
+        } else if (this.icam.refresh && this.readFor !== accepted) {
+            // A notification may precede changeState's return. Read once on
+            // acceptance instead of waiting for the next one-second poll.
+            this.readFor = accepted;
+            this.nextRead = now + POLL_MS;
+            this.icam.refresh({ fresh: true });
+        } else if (canRetry && !camera.retried && fresh && now - accepted.at >= POLL_MS) {
             camera.select(this, true);
         }
     }
@@ -169,8 +178,6 @@ class Turn {
                 this.phase = 'checking';
             }
         }
-        // Attach the camera only for this active turn. The bridge may already
-        // be warm, but camera ownership never crosses an idle boundary.
         // Camera ownership is granted by the active turn and can be acquired
         // while the already-warm video service finishes its handshake.
         // Publishing still waits for both service readiness and camera state.

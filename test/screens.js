@@ -74,7 +74,7 @@ module.exports = async function screenTest() {
         }
         assert.strictEqual(spec.vendor, require(root + '/../package.json').author);
         if (tag !== 'en') {
-            for (const key of ['Overview', 'About', 'Settings', 'Author', 'Trigger direction', 'Delay after signal ends', 'Stop all']) {
+            for (const key of ['Overview', 'About', 'Settings', 'Author', 'Turn signals', 'Close after signal ends', 'Stop all']) {
                 assert.notStrictEqual(i18n.t(key), key);
             }
         }
@@ -147,7 +147,7 @@ module.exports = async function screenTest() {
         preview('-off', off, 0);
         function checkSummary(view, assist, screen, warning) {
             assert.deepStrictEqual(view.labels.slice(-6), [
-                title, i18n.t(assist), i18n.t('Camera display'), i18n.t(screen),
+                title, i18n.t(assist), i18n.t('Display'), i18n.t(screen),
                 i18n.t('Blind spot warning'), i18n.t(warning),
             ]);
         }
@@ -221,7 +221,7 @@ module.exports = async function screenTest() {
             visible = true;
             onVisible('MAIN', visible);
             assert.strictEqual(menu.focus, 0);
-            assert.strictEqual(menu.rows()[0].label, 'Show side camera');
+            assert.strictEqual(menu.rows()[0].label, 'Turn signal camera');
             assert.deepStrictEqual(menu.rows().slice(-3).map(row => row.label), ['Settings history', 'QR log', 'Stop all']);
             assert(display.sheetTargets.every(q => q.x === 40 && q.x + q.w === 870));
             menu.move(-1);
@@ -296,7 +296,7 @@ module.exports = async function screenTest() {
             assert(description().includes(tag === 'en' ? 'top right' : '右上角'));
             await tap(790, 236);
             await select(0);
-            assert.strictEqual(menu.rows()[2].label, 'Trigger direction');
+            assert.strictEqual(menu.rows()[2].label, 'Turn signals');
             assert.strictEqual(values.centreCorner, 'topRight');
             await tap(824, 396);
             knob(0);

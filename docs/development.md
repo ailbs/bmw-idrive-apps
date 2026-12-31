@@ -15,6 +15,40 @@ The first command builds an offline preview, checks the camera session, video ro
 
 For documentation updates, copy the overview, settings and about previews for each language from `dist/preview-<language>[-<page>].png` to `docs/images/<page>-<language>.png`. Keep both READMEs in sync.
 
+## Checking the combined side and rear view
+
+### Local tests and replay
+
+Run `npm run test:native` to test both directions on both displays with a simulated AVB stream. The tests check SEI parsing, RTP loss and immediate duplicates, and whether each decoded frame matches its input. They also check that timestamps advance within each pair and from one pair to the next.
+
+The alignment tests project known offsets through both lens maps. Flat images, repeating stripes and a large shift supported only by the upper half should leave the maps unchanged. A large shift supported across the view should taper towards the bottom. Unevenly spaced bands test vertical correction in both directions and check that matching bands stay aligned. A blank opening pair must still render. Subsequent matching pairs must converge to the same view as a clear start. The tests also check that votes do not carry across a gap and that the search stops after the initial window.
+
+The seam tests move a bright target and a dark target in opposite directions. With a 40-pixel offset either way and both targets fully in view, each test expects one continuous silhouette. They also check that a stationary target visible only to the side camera stays visible, whether it starts in the frame or enters later. A departing target should leave no silhouette, a passing shadow should leave the stripe above it in place, and closing the view should reset the seam.
+
+The browser simulator grants perspective 7 and picks a local preview based on the turn signal. Use it to check routing and layout only.
+
+For offline replay, pipe pairs of 1088 × 408 frames into `dist/native/fusion_test L` or `dist/native/fusion_test R`. Send the front and rear views side by side in the first frame, then the left and right views in the second. Each pair produces one combined frame. Replay skips the source and timing checks that the decoder runs on live video. Start a fresh process for each clip and direction. Compare identical frame pairs from the same starting point, then vary the start to check how the initial alignment responds. Compare the opening pair, then the 8th, 16th and 28th pictures against the same timestamps from a full replay. Keep the input timestamps and orientation identical. A start with little detail can use all 12 measurements before a 16-frame transition. Watch the roofline and kerb for steps and watch posts for a sudden change of angle. Review vehicles crossing the seam frame by frame. A steadier seam alone cannot rule out a missing or duplicated object.
+
+Run `make -C native fusion-bench` to time each direction. Both simulated cameras change with every frame. The benchmark reports construction time and the first render, which includes alignment, separately. After 20 warm-up frames it takes 400 samples. To measure all the initial matching work, time the first 28 pictures of a fresh replay separately. Each sample covers seam selection and projection of all three colour planes. Camera startup, waiting for frames, decoding, rendering and display time are outside the measurement.
+
+For background, see [video stitching with motion-aware seams](https://openaccess.thecvf.com/content_cvpr_workshops_2015/W10/papers/Jiang_Video_Stitching_With_2015_CVPR_paper.pdf) and the [Ultra Video Group live stitcher](https://github.com/ultravideo/video-stitcher). This decoder uses a coarse alignment and a continuous path through the current overlap. It does not buffer future frames or require OpenCV.
+
+### On a bench or with the vehicle in Park
+
+1. Check the app's QR log. After the receiver is ready, look for `changeState returned, attempt=1 perspective=7`. If a second call returns, the log shows `attempt=2`.
+2. Look for `Video display authorized` and a session entry with `icam=DR_ACTIVE/7/MODE_MOSAIK`. The perspective can also be 9 or 10. Check the output command for `FL` on a left turn or `FR` on a right turn.
+3. Check the decoder journal separately. `First fusion` shows the arrival gap between the first two frames paired successfully. When the view closes, `Fusion request` reports the counts below. These counters do not appear in the QR log.
+
+| Counter | What it counts |
+| --- | --- |
+| `rear` / `sides` | Frames tagged 9 (front and rear) or 10 (left and right) |
+| `unknown` | Frames with an unsupported or missing tag |
+| `unmatched` | Frames that could not be traced through decoding and scaling by timestamp |
+| `layout` | Frames with an unexpected aspect ratio |
+| `pairs` | Frame pairs the decoder combined |
+
+Even when `pairs` increases, check the screen itself. Place fixed targets on both sides of the seam, then move a target across it under controlled conditions. Stop if you see the wrong side, lose coverage or find that the factory parking camera fails to take priority.
+
 ## Video benchmarks
 
 Run `make -C native bench` for centre I420 publication and `make -C native cluster-bench` for the two transport modes in `cr::Client`. Each scenario runs three times with 90 synthetic frames per run at a target of 30 FPS. Measurements cover the sender and Node notification handling. They exclude hardware decoding, initial negotiation and the renderer. The cluster test checks all bytes of every received image. The centre test checks the final three slots. [Pixel checks](../native/test/pixels.json) store SHA-256 digests of the approved test images. They cover both directions, cropping, glow and flash phases.
@@ -68,12 +102,12 @@ The repository exposes one ID7 app and a companion tool. The Store builds the ap
 
 | Component | Minimum version | Source |
 | --- | --- | --- |
-| turn-view-assist-service | 0.2.6 | [This repository](../tools/turn-view-assist-service/component.json) |
+| turn-view-assist-service | 0.2.7 | [This repository](../tools/turn-view-assist-service/component.json) |
 | idrive7-renderd | 2.1.19 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | mgu-inputgate | 1.1.0 | [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) |
 | cluster-render | 0.9.2 | [idrive-apps releases](https://github.com/robertnisipeanu/idrive-apps/releases) |
 
-The Store needs sources that provide the declared versions. The service bundles its decoder and requires both renderers. Rebuild it with `make -C native package` after native changes or updates to either warning profile or pulse timing. Deploy the whole tool, including the service unit, JS bridge and SC04 executable. Publish the matching decoder source and build instructions with a binary release.
+The Store needs sources that provide the declared versions. The service bundles its decoder and requires both renderers. Rebuild it with `make -C native package` after native changes or updates to either warning profile or pulse timing. Deploy the whole tool, including the service unit, JS bridge and SC05 executable. Publish the matching decoder source and build instructions with a binary release.
 
 ## Video service logs
 
@@ -85,7 +119,7 @@ Both video services send standard output and errors to the system journal. After
 journalctl -u turn-view-assist.service -u turn-view-assist-decoder.service -n 100 --no-pager
 ```
 
-Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records Video preparation started, Video receiver ready and Video display authorized. Its elapsed_ms values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. The enabled-session lease is expected to be ready before a new turn. Compare that stage separately from camera attach, native stream initialization, first packet, first decoded frame and visible video. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
+Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records `Video preparation started`, `Video receiver ready`, the camera call result and `Video display authorized`. Its `elapsed_ms` values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. The enabled-session lease is expected to be ready before a new turn. Compare that stage separately from camera attach, native stream initialization, first packet, first decoded frame and visible video. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
 
 ## Before a release
 

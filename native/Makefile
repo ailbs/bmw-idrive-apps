@@ -11,14 +11,17 @@ CENTRE = display_command.h centre_output.h centre_pixels.h centre_ring.h $(OUT)/
 CORE = upstream/src/decoder_msdk.cpp upstream/src/nal_reader.cpp upstream/src/log.cpp upstream/src/yuv_atlas.cpp
 RTP = upstream/src/rtp_h264.cpp
 FAKE = upstream/test/fake_msdk.cpp
-HEADERS = display_control.h receiver.h $(wildcard upstream/src/*.h upstream/abi/include/mfx/*.h upstream/test/*.h) stream.h
+FUSION = upstream/src/decoder_msdk.h mosaic_frames.h mosaic_tag.h side_rear_map.h side_rear_alignment.h side_rear_vertical.h side_rear_registration.h side_rear_seam.h side_rear.h $(OUT)/video_profile.h
+HEADERS = $(FUSION) display_control.h receiver.h $(wildcard upstream/src/*.h upstream/abi/include/mfx/*.h upstream/test/*.h) stream.h
 STUBS = $(addprefix $(OUT)/,libmfxhw64.so libva.so.1 libva-drm.so.1 libias-media_transport-avb_ufipc_bridge.so.1)
 BIN = $(OUT)/turn-view-assist-decoder
 
 .PHONY: test target test-target
-test: $(OUT)/decoder_test $(OUT)/stream_test $(OUT)/host-decoder $(OUT)/control_test \
+test: $(OUT)/mosaic_tag_test $(OUT)/fusion_test $(OUT)/decoder_test $(OUT)/stream_test $(OUT)/host-decoder $(OUT)/control_test \
       $(OUT)/centre_pixels_test $(OUT)/centre_output_test $(OUT)/cluster_pixels_test \
       $(OUT)/cluster_output_test $(OUT)/cluster_shm_test
+	$(OUT)/mosaic_tag_test
+	$(OUT)/fusion_test
 	$(OUT)/decoder_test
 	$(OUT)/stream_test
 	$(OUT)/centre_output_test
@@ -29,6 +32,7 @@ test: $(OUT)/decoder_test $(OUT)/stream_test $(OUT)/host-decoder $(OUT)/control_
 	node test/cluster_output.js
 	$(OUT)/cluster_shm_test
 	node test/bridge.js
+	node test/fusion.js
 	node test/withdraw.js
 	TEST_DELAYED=1 node test/bridge.js
 	TEST_DELAYED=1 TEST_NO_TIMESTAMP=1 node test/bridge.js
@@ -54,7 +58,7 @@ $(OUT)/cluster_shm_test: test/cluster_shm.cpp test/slot_file.h test/cluster_rece
 $(OUT)/cluster_output_test: test/cluster_output.cpp test/cluster_receiver.h test/slot_file.h $(CLUSTER) Makefile | $(OUT)
 	$(CXX) $(FLAGS) $(DISPLAY_FLAGS) -DTVA_TEST_SHM $(filter %.cpp,$^) -pthread -o $@
 
-$(OUT)/host-decoder: $(CLUSTER) $(CENTRE) Makefile main.cpp receiver.cpp upstream/src/avb_source.cpp test/fake_avb.cpp $(FAKE) $(CORE) $(RTP) $(HEADERS) | $(OUT)
+$(OUT)/host-decoder: $(CLUSTER) $(CENTRE) Makefile main.cpp receiver.cpp upstream/src/avb_source.cpp test/fake_avb.cpp test/mosaic_fixture.h $(FAKE) $(CORE) $(RTP) $(HEADERS) | $(OUT)
 	$(CXX) $(FLAGS) $(DISPLAY_FLAGS) -DTVA_HOST_TEST $(filter %.cpp,$^) -pthread -o $@
 
 $(OUT):
@@ -62,6 +66,16 @@ $(OUT):
 
 $(OUT)/decoder_test: upstream/test/decoder_test.cpp $(FAKE) $(CORE) $(HEADERS) | $(OUT)
 	$(CXX) $(FLAGS) $(filter %.cpp,$^) -pthread -o $@
+
+$(OUT)/mosaic_tag_test: test/mosaic_tag.cpp test/mosaic_fixture.h mosaic_tag.h Makefile | $(OUT)
+	$(CXX) $(FLAGS) -I. $< -o $@
+
+$(OUT)/fusion_test: test/fusion.cpp test/mosaic_fixture.h $(FUSION) Makefile | $(OUT)
+	$(CXX) $(FLAGS) $(DISPLAY_FLAGS) $< -o $@
+
+.PHONY: fusion-bench
+fusion-bench: $(OUT)/fusion_test
+	$(OUT)/fusion_test bench
 
 $(OUT)/stream_test: test/stream_test.cpp $(OUT)/video_profile.h $(FAKE) $(CORE) $(RTP) $(HEADERS) | $(OUT)
 	$(CXX) $(FLAGS) -I. -I$(OUT) -Iupstream/test $(filter %.cpp,$^) -pthread -o $@

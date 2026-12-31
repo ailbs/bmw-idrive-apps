@@ -27,6 +27,8 @@ The pre-rendered font atlases come from the iDrive 7 App Kit.
 
 [IterioDev/car-apps](https://github.com/IterioDev/car-apps) (Drive Recorder) and the [amn-sideview-cam notes](https://github.com/tiraUnderCode23/AQ_MGU/tree/main/apps/_sources/m850i-amn-idrive7-apps/native/amn-sideview-cam) informed the camera integration. IterioDev’s [Turn View 1.7.3](https://github.com/IterioDev/car-apps/tree/main/apps/iteriodev_turnview) and [companion tool 0.11.1](https://github.com/IterioDev/car-apps/tree/main/tools/iteriodev-turnview) informed secondary camera state checks, map sizing and video capacity feedback. Turn View Assist does not bundle their code or binaries. Ambient Config in idrive7-apps informed the indicator mapping. These references are acknowledged separately from bundled components.
 
+The [Drive Recorder camera table](https://github.com/IterioDev/car-apps/tree/main/apps/oap-driverecorder-next), [ICAM2 SEI header](https://github.com/usbkrapal/xdrive-offroad-pro/blob/8984e0c10161d3965723a09c0daa42ce56d32dea/native/camrx/src/sei_tag.h) and [view layout](https://github.com/usbkrapal/xdrive-offroad-pro/blob/8984e0c10161d3965723a09c0daa42ce56d32dea/native/camrx/src/views.h) informed side and rear frame capture and identification. This repository implements its own reader and projection. The sample recordings used for offline review are excluded from the application and service.
+
 [mlurker HUD Signals](https://github.com/mlurker/bmw-idrive7-apps/tree/main/tools/mlurker-hud-signals) documents the BDC mirror lamp values and 300 ms polling interval. Turn View Assist implements the reader, monitoring and overlay independently. No mlurker source or binaries are bundled.
 
 ## Development-only simulator

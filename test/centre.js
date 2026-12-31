@@ -26,11 +26,11 @@ module.exports = function centreTest() {
     };
     try {
         receive(socket, route, centre);
-        socket.emit('data', Buffer.from('SC04'));
+        socket.emit('data', Buffer.from('SC05'));
         const collision = path.join(dir, 'mgu-video-turn-view-assist-' + process.pid + '-1');
         fs.writeFileSync(collision, 'existing');
         route.select('HL');
-        assert(writes.pop().equals(Buffer.alloc(12)), 'abort on file collision');
+        assert(writes.pop().equals(Buffer.alloc(16)), 'abort on file collision');
         assert.strictEqual(fs.readFileSync(collision, 'utf8'), 'existing');
         assert(!fs.existsSync(marker));
         fs.unlinkSync(collision);

@@ -9,7 +9,7 @@ const { join } = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { W, H } = require('../tools/turn-view-assist-service/frames');
 
-test('browser server and side-camera routing', { timeout: 25000 }, async t => {
+test('browser server and side-rear preview routing', { timeout: 25000 }, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'tva-sim-'));
     const host = fork(join(__dirname, 'kit/tools/emu.js'), ['turn_view_assist', '--port', '0'], {
         env: { ...process.env, TVA_SIM_DIR: dir },
@@ -85,6 +85,9 @@ test('browser server and side-camera routing', { timeout: 25000 }, async t => {
     lamp('right', 255);
     await until(() => !view.edge, 'invalid input');
     assert.equal(view.cmd, 'HL3');
+    turn('7');
+    await expect('HL3', 'left');
+    assert.deepEqual(view.box, box, 'changing direction keeps the same centre window');
     turn('6');
     await expect('0');
     set('centreCorner', 'topRight');

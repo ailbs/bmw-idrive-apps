@@ -56,7 +56,7 @@ async function exercise(display, action) {
             for (let i = 0; i < 4; ++i) await once(feed, 'data');
             child.stdin.write(Buffer.from([73]));
             for (let i = 0; i < 2; ++i) await once(feed, 'data');
-            feed.write(Buffer.alloc(1)); // First byte of a 12-byte stop.
+            feed.write(Buffer.alloc(1)); // First byte of a 16-byte stop.
         }
 
         // The next valid frame cannot finish decoding until we reply on fd 3.
@@ -72,7 +72,7 @@ async function exercise(display, action) {
                 // The stall deadline still closes the layer on a split command.
                 peer.resume();
                 await closed;
-                feed.write(Buffer.alloc(11));
+                feed.write(Buffer.alloc(15));
             } else if (action === 'stall') {
                 // With a live bridge but no pictures, the 350 ms guard still runs.
                 heartbeat = setInterval(() => route.select('CL', 'L1'), 100);

@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('fs');
 
-// SC04. One little-endian word per reply, no decoded pixels on this socket.
+// SC05. One little-endian word per reply, no decoded pixels on this socket.
 const W = 1088, H = 408, SIZE = W * H * 3 / 2;
 const FLASH_MS = 400;
 const centreRadius = H / 12;
@@ -63,9 +63,9 @@ class CentreFile {
 
 function receive(socket, route, centre = new CentreFile('/dev/shm', '/run/turn-view-assist/centre')) {
     const header = Buffer.alloc(4);
-    function send(id, command, lamp, phase) {
+    function send(id, command, lamp, phase, fusion) {
         const display = command && command[0] === 'H';
-        const word = Buffer.alloc(12);
+        const word = Buffer.alloc(16);
         centre.select(display ? id : 0);
         // Stop the prepared decoder on setup failure. The existing screen
         // deadline ends this attempt. Do not retry the same file on heartbeats.
@@ -76,6 +76,7 @@ function receive(socket, route, centre = new CentreFile('/dev/shm', '/run/turn-v
             word.write(lamp, 8, 2, 'ascii');
             word.writeUInt16LE(phase, 10);
         }
+        if (fusion) word.writeInt32LE(fusion.charCodeAt(0), 12);
         socket.write(word);
     }
     let hello = true, offset = 0;
@@ -87,7 +88,7 @@ function receive(socket, route, centre = new CentreFile('/dev/shm', '/run/turn-v
             if (offset !== header.length) continue;
             offset = 0;
             if (hello) {
-                if (header.toString('latin1') !== 'SC04') return socket.destroy();
+                if (header.toString('latin1') !== 'SC05') return socket.destroy();
                 hello = false;
                 route.connect(send);
                 continue;

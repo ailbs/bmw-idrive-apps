@@ -2,6 +2,7 @@
 const assert = require('assert');
 const path = require('path');
 const EventEmitter = require('events');
+const { mosaic, idle } = require('./camera-fixture');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 module.exports = async function enableCycle(root) {
@@ -135,7 +136,6 @@ async function standby(background, timers) {
         }
         await flush();
     }
-    const idle = { application: 'OFF' };
     const settings = { enabled: true, sides: 'left', screen: 'cluster', hideDelay: 2 };
     const link = {
         status: 'offline',
@@ -287,7 +287,9 @@ async function standby(background, timers) {
         events.currentState(idle);
         await flush();
         assert.strictEqual(calls.pop(), 'changeState');
-        events.currentState({ application: 'DR_ACTIVE', perspective: 3 });
+        assert.deepStrictEqual(reads, [{ fresh: true }, { fresh: true }]);
+        now++;
+        events.currentState(mosaic);
         turn(0);
         assert.strictEqual(session.snapshot().status, 'Closing soon');
         now += 200; tick();
@@ -310,7 +312,8 @@ async function standby(background, timers) {
         await flush();
         events.currentState(idle);
         await flush();
-        events.currentState({ application: 'DR_ACTIVE', perspective: 3 });
+        now++;
+        events.currentState(mosaic);
         turn(0);
         assert.strictEqual(session.snapshot().status, 'Closing soon');
         events.currentState({ application: 'TOPREARVIEW' });

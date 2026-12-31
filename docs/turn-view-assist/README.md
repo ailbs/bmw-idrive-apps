@@ -2,68 +2,93 @@
 
 **English** · [简体中文](README.zh-CN.md) · [BMW iDrive Apps](../../README.md)
 
-Turn View Assist brings the side cameras on a BMW with iDrive 7 to the instrument cluster or centre screen. Signal left to see the left side of the car. Signal right to see the right side.
+Turn on **Settings → Turn signal camera**. Signal left to see along the left side of your car and behind it in one live view. Signal right and the view switches sides. By default, the picture stays on for two seconds after the signal stops. The app does not record video.
 
-![Overview with the instrument cluster selected](../images/overview-en.png)
+> **This version has not been tested in a car. Use it only while parked or on a test bench.** Objects may look distorted, appear twice or disappear where the two views meet. Check your mirrors. Never rely on this image to decide whether to change lanes.
 
-> **Experimental** · This build has not been tested in a vehicle. Use it only on a test bench or while parked. The images here are software previews.
+![Turn View Assist overview (software preview)](../images/overview-en.png)
 
-## Set up your view
+## Check both views while parked
 
-**Overview** shows the vehicle and current operating status. The three columns show whether Turn View Assist is enabled, the selected display and whether blind spot warnings are enabled. Change these options in **Settings**.
+You need BMW iDrive 7 (MGU) and a compatible factory Surround View system. Stop the car, select Park, apply the parking brake and close the factory parking view.
 
-On the instrument cluster, the picture fills the central map area without stretching. On a 1088 × 480 display area, this crops about 7.5% from each side. On the centre screen, choose **Settings → Window position**. The window stays in the same corner for both turn directions. Only the camera view changes. Choose one display at a time.
-On the centre screen, **Window size** offers Large, Medium and Small. The aspect ratio stays 8:3 and the chosen size is remembered. A new size takes effect from the next turn signal, so an active window does not jump while driving.
+Pick a landmark on each side of the car and another behind it. A post, cone or painted line works well. Turn on **Turn signal camera** and set **Turn signals** to **Both sides**. Signal left, cancel, then signal right. Check where each landmark appears.
 
-Side cameras start off. Switching the feature off immediately hides the view and stops monitoring vehicle signals. Switching it back on reads the current vehicle state again.
+| Turn signal | On the left of the picture | On the right of the picture |
+| --- | --- | --- |
+| Left | Left side of the car | Behind the car |
+| Right | Behind the car | Right side of the car |
 
-While idle, the enabled app listens for vehicle signals and keeps the camera client ready. A turn signal on an enabled side starts the video connection and periodic camera checks. Both stop when the view closes.
+Look for missing, duplicated or misaligned objects where the views meet. If you use the instrument cluster, check that the gauges leave the edges of the picture visible.
 
-While parked, switch on **Show side camera** and check each side against a visible landmark. If the image freezes, shows the wrong side or covers a vehicle alert, switch the feature off.
+If the image freezes, shows the wrong side or covers a vehicle alert, switch off **Turn signal camera**. To report the problem, photograph every page of **Settings → QR log**.
+
+## Settings
+
+**Overview** shows the current status, which screen you chose and whether blind spot warnings are on. In **Settings**, tap a row to flip a switch or open a list. With the iDrive controller, press to confirm or tilt left to cancel. The app follows the car’s language setting and supports English and Simplified Chinese.
 
 | Setting | Options | Default |
 | --- | --- | --- |
-| Camera display | Instrument cluster or centre screen | Centre screen |
-| Window position (centre screen only) | Top left or top right | Top left |
-| Window size (centre screen only) | Large, Medium or Small | Large |
-| Trigger direction | Both sides, left only or right only | Both sides |
-| Delay after signal ends | Immediately or after 1, 2 or 3 seconds | 2 seconds |
+| Turn signal camera | On or off | Off |
+| Display | Instrument cluster or centre screen | Centre screen |
+| Window position | Top left or top right | Top left |
+| Window size | Large, medium or small | Large |
+| Turn signals | Both sides, left only or right only | Both sides |
+| Close after signal ends | Immediately or after 1, 2 or 3 seconds | 2 seconds |
 | Blind spot warning | On or off | Off |
 
-On vehicles with lane change warning and a compatible diagnostic interface, an amber edge light follows the mirror warning on the camera side. It can stay lit or flash. A missing light can also mean the signal is unavailable. Always check your mirrors.
+**Which screen can I use?** Choose one screen at a time. On the **Centre screen**, you can set the window position and size. The window stays in the same corner whichever way you signal. All three sizes keep the 8:3 aspect ratio. The next time you signal, the window uses the new size.
 
-Tap anywhere on **Show side camera** to toggle the checkbox. Display, direction and delay choices open in place. The red highlight follows the iDrive controller. The filled circle marks the saved value. Press to confirm, or tilt left or tap outside to cancel.
+For the **Instrument cluster**, select **Instrument cluster → Central display area → Map view** in the car. The picture fills the map area without stretching. In a 1088 × 480 map area, that crops about 7.5% from each side.
 
-Full-screen Settings lists options on the left and explains the highlighted setting on the right. Tap Overview or About to switch tabs. Settings history and QR log retain a Back button.
+**Why is the picture still moving after I cancel the signal?** The delay starts when the signal stops. The picture stays live until the window closes. Signalling the other way cancels the delay. Selecting reverse or switching on the hazard lights closes the view immediately.
 
-From the first row, tilt up to reach the tabs. Turn to select Overview, Settings or About and press to open it.
-
-The interface follows the head unit language. It displays Simplified Chinese on a Simplified Chinese system and English for all other languages.
-
-The delay keeps an existing live view open. Changing direction, turning on the hazard lights or selecting reverse cancels the delay. The app does not record video.
+**What does the amber strip mean?** When you’re looking to the left, the strip on the left edge lights up or flashes with the warning light in the left mirror. The same applies on the right. This requires factory lane change warning and a compatible diagnostic interface. The strip also stays dark if the signal is unavailable, so a dark strip does not mean the lane is clear.
 
 <details>
-<summary>Preview Settings and About</summary>
+<summary>Preview the Settings and About screens</summary>
 
 ![Settings](../images/settings-en.png)
 ![About](../images/about-en.png)
 
 </details>
 
-## Compatibility and installation
+## If no picture appears
 
-You need a BMW iDrive 7 MGU with factory Surround View and access to both individual side cameras. Front and rear cameras alone are insufficient.
+Check that **Turn signal camera** is on and **Turn signals** includes the side you tried. Then check the message on **Overview**.
 
-For the instrument cluster, set **Instrument cluster → Central display area → Map view**. Check both edges of the picture while parked. Gauges can cover additional details.
+| Message | What to try |
+| --- | --- |
+| Camera in use | Factory reversing and surround views take priority. Close the parking view, cancel the signal and signal again. The app also skips a turn if it cannot confirm that the camera is free. |
+| Camera unavailable | Cancel the signal and try again. If the picture still does not appear, check the log below. |
+| Cluster video busy | Close other apps showing video in the cluster or switch to the centre screen. The app retries every five seconds while the signal and video feed remain active. |
+| Cluster display unavailable | Select **Map view** in the cluster or choose **Centre screen** under **Display**. |
 
-Factory reversing and surround views take priority. If the last parking report is out of date when you signal, the app checks the camera again. If it is still in use or the check fails, the app skips that turn. Signal again after the parking view closes.
+<details>
+<summary>What does the QR log tell me?</summary>
 
-The video receiver has three seconds to get ready before the app requests a camera view. A timeout, service interruption or parking takeover during preparation ends that attempt, even if the service reconnects. If no picture appears within three seconds of camera confirmation, or a picture disappears for three seconds, the app releases the camera. Reconnecting the video service does not restart the timer. Cancel the turn signal and activate it again to retry.
+For both directions, the app requests **perspective 7**. We still need to check whether the car supplies the expected four camera views. No picture appears if the head unit does not confirm access, the video lacks camera labels or the side and rear images cannot be paired. The app will not show the side camera alone.
 
-If Overview shows **Cluster video busy**, another app may be using the available video channels. If Waze on cluster is showing a map on both the cluster and the head-up display, try HUD only. Turn View Assist retries every five seconds while the turn signal and video feed remain active. You can also select the centre screen.
+| QR log entry | Meaning |
+| --- | --- |
+| `Video preparation started` | The app has started preparing to receive video. |
+| `changeState returned, attempt=1 perspective=7` | The first request for perspective 7 returned. Camera access is still unconfirmed. |
+| `Video display authorized` | The app has confirmed that the head unit allows it to show video. |
+| `Live video` | The app received a display confirmation. Check the direction and coverage against the landmarks. |
 
-In [MGU Store](https://github.com/robertnisipeanu/mgu-store), add `ailbs/bmw-idrive-apps` as a source and select **Branch → main**. Choose **Turn View Assist** and review the dependencies before installing. The video service includes the decoder. Both display services are required, even when you use just one screen. See the [dependency list and build instructions](../development.md).
+The app allows up to three seconds each to prepare the video, confirm camera access and display the first picture. It releases the camera if any step times out or the video cuts out for three seconds. The QR codes contain only the app log. To check whether the side and rear images were paired, see the [decoder log guide](../development.md#on-a-bench-or-with-the-vehicle-in-park).
 
-## Try it locally
+</details>
 
-Run `npm run simulator` from the project root and open the [local preview](http://127.0.0.1:8078). Try turn signals, window placement and delayed hiding with test patterns or local clips. See the [simulator guide](../development.md#interactive-simulator) for the English app and setup instructions.
+<details>
+<summary>Does the camera stay on after the view closes?</summary>
+
+When the view closes, the app releases the camera, stops decoding video and stops checking the mirror warning lights. With **Turn signal camera** on, it continues to monitor vehicle signals and stays connected to the video service. It requests the camera and starts decoding only when you signal on a selected side. Switching off **Turn signal camera** also stops monitoring and disconnects the service.
+
+</details>
+
+## Installation and local preview
+
+In [MGU Store](https://github.com/robertnisipeanu/mgu-store), add `ailbs/bmw-idrive-apps` as a source and select **Branch → main**. Find **Turn View Assist** and review the [dependencies](../development.md#mgu-store) before installing. The video service includes the decoder. Install both display services even if you only plan to use one screen.
+
+To try the controls on your computer, run `npm run simulator` from the project root and open the [local preview](http://127.0.0.1:8078). Use a test pattern or local clip to try both signals, resize the window and adjust the delay. The simulator mimics camera access. It cannot verify live capture, frame pairing or how the images line up in your car. See the [simulator guide](../development.md#interactive-simulator).

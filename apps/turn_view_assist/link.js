@@ -15,7 +15,7 @@ class Link {
         this.sent = this.obsolete = 0;
     }
     prepare(side) {
-        const command = side === 'left' ? 'PL' : 'PR';
+        const command = prepareCommand(side);
         if (this.command !== command) this.send(command);
         return this.prepared;
     }
@@ -94,10 +94,16 @@ class Link {
 }
 const CENTRE_SIZE_CODE = { small: '1', medium: '2', large: '3' };
 
-function displayCommand(side, target, size) {
-    if (target === 'cluster') return side === 'left' ? 'CL' : 'CR';
-    const corner = target === 'topLeft' ? 'L' : 'R';
-    const code = CENTRE_SIZE_CODE[size];
-    return 'H' + corner + (code || '');
+function prepareCommand(side) {
+    return side === 'left' ? 'PLF' : 'PRF';
 }
-module.exports = { Link, displayCommand, CENTRE_SIZE_CODE };
+
+function displayCommand(side, target, size) {
+    // The centre window position and lamp state cannot identify the camera.
+    const direction = side === 'left' ? 'L' : 'R';
+    const view = 'F' + direction;
+    if (target === 'cluster') return 'C' + direction + view;
+    const corner = target === 'topLeft' ? 'L' : 'R';
+    return 'H' + corner + (CENTRE_SIZE_CODE[size] || '') + view;
+}
+module.exports = { Link, prepareCommand, displayCommand, CENTRE_SIZE_CODE };

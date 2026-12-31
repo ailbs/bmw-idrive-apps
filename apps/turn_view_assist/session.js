@@ -68,7 +68,7 @@ function startSession({ signals, settings, log }, link, panic) {
         // Re-evaluate subscriptions, deadlines and ownership at actual dispatch.
         const canDispatch = valid && (() => { refresh(); return valid(); });
         return signals.call(icam.proxy, method, args, 2500, undefined, canDispatch);
-    }, log);
+    }, log, samples);
     let icam, light, gear, lifecycle;
     camera.onChange = refresh;
     let stopped = false, power = true, reverse, waitingForLight = false;
@@ -164,7 +164,7 @@ function startSession({ signals, settings, log }, link, panic) {
     function tick() {
         if (stopped || !timer) return;
         refresh();
-        if (timer) current.poll(icam, Date.now());
+        if (timer) current.poll(Date.now());
     }
     function change(key) {
         const moving = key === 'screen' ||
@@ -188,7 +188,8 @@ function startSession({ signals, settings, log }, link, panic) {
         if (current.phase === 'holding') return 'Closing soon';
         return current.visible ? 'Live video' : 'Waiting for camera';
     }
-    const describe = v => v ? v.application + (v.perspective === undefined ? '' : '/' + v.perspective) : '-';
+    const describe = v => v ? v.application + (v.perspective === undefined ? '' : '/' + v.perspective) +
+        (v.mode !== undefined ? '/' + v.mode : '') : '-';
     function report(enabled, online, sample, target) {
         status = describeStatus(enabled, online, sample.state);
         const stage = status + ' side=' + (current ? current.side : '-') + ' display=' + target +

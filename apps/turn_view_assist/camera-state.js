@@ -1,7 +1,10 @@
 'use strict';
 
 const MAX_AGE_MS = 2000;
-const VIEW = { left: 3, right: 4 };
+const MOSAIC_REQUEST = Object.freeze({ application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: 7 });
+// Both state providers may report the requested all-camera perspective
+// or one of its alternating views. Only 7 is sent to changeState.
+const MOSAIC_VIEWS = new Set([MOSAIC_REQUEST.perspective, 9, 10]);
 // ICAM2Proxy and XView3D can report the application by name or wire value.
 const PARKING_VIEWS = new Set([
     'TOPREARVIEW', '1', 'SIDEVIEW', '2', 'RFK', '3', 'OFFROAD', '20', 'REMOTE360', '60',
@@ -13,21 +16,34 @@ function isParkingView(state) {
 function mode(state) {
     if (!state) return 'unknown';
     const a = state.application;
-    if (a === 'DR_ACTIVE' || a === 51) return 'active';
+    if (a === MOSAIC_REQUEST.application || a === 51) return 'active';
     if (a === 'OFF' || a === 0 || a === 'DR_STANDBY' || a === 50) return 'idle';
     return 'busy';
 }
 
-// XView3D may confirm an active view while ICAM still reads OFF.
-// Conflicting active perspectives never authorize a picture.
+function isMosaic(state) {
+    return (state.mode === MOSAIC_REQUEST.mode || state.mode === 50) && MOSAIC_VIEWS.has(state.perspective);
+}
+
+// Occupancy is independent of which views this app can use. Keep an
+// external DR_ACTIVE visible as occupied even when it is not a mosaic.
 function cameraState(primary, secondary) {
     const current = mode(primary);
-    if (!secondary || current === 'busy' || current === 'unknown') return primary;
+    if (current === 'busy' || current === 'unknown') return primary;
     const other = mode(secondary);
-    if (other === 'busy') return secondary;
-    if (other !== 'active') return primary;
-    if (current === 'active' && primary.perspective !== secondary.perspective) return null;
-    return secondary;
+    return other === 'busy' || (current === 'idle' && other === 'active') ? secondary : primary;
+}
+
+// Only a fresh ICAM report after changeState can confirm a request.
+// XView3D may veto the grant or signal that confirmation is pending.
+function grantFor(sample, accepted, now) {
+    const status = mode(sample.state);
+    if (status !== 'active') return status;
+    if (!isMosaic(sample.state) || (mode(sample.secondary) === 'active' && !isMosaic(sample.secondary))) return 'busy';
+    // Only primary notifications and getter results advance the sequence.
+    // Use time for expiry and the sequence to order same-ms events.
+    if (!accepted || sample.sequence <= accepted.sequence || sample.activeAt === null) return 'pending';
+    return sample.activeAt >= accepted.at && now - sample.activeAt < MAX_AGE_MS ? 'confirmed' : 'pending';
 }
 
 class CameraState {
@@ -36,6 +52,7 @@ class CameraState {
         this.log = log;
         this.refresh = refresh;
         this.primary = null;
+        this.sequence = 0;
         this.reader = null;
         this.task = Promise.resolve();
     }
@@ -43,6 +60,7 @@ class CameraState {
         // An old ECU sample cannot prolong a view that the proxy just lost.
         if (this.reader && mode(this.primary) === 'active' && mode(value) === 'idle' &&
             mode(this.reader.state) === 'active') this.reader.state = null;
+        this.sequence++;
         this.primary = value;
         this.at = now;
     }
@@ -84,9 +102,13 @@ class CameraState {
         }
         return {
             state, checked, sampledAt, secondary, missing: sub && sub.missing,
+            // Fusion requires a positive proxy confirmation even if XView3D
+            // goes active first. Its timestamp is distinct from idle retry data.
+            sequence: this.sequence,
+            activeAt: checked && mode(primary) === 'active' ? this.at : null,
             disconnected: reader && reader.disconnected,
             parking: isParkingView(primary) || isParkingView(secondary),
         };
     }
 }
-module.exports = { CameraState, VIEW, MAX_AGE_MS, mode, cameraState, isParkingView };
+module.exports = { CameraState, MOSAIC_REQUEST, MAX_AGE_MS, mode, cameraState, grantFor, isParkingView };

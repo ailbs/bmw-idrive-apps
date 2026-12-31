@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EventEmitter = require('events');
+const { active, mosaic, idle } = require('./camera-fixture');
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -105,15 +106,18 @@ module.exports = async function lifecycleTest(root) {
     }, link);
     const turn = events.StatusFunctionsIndicators;
     const gear = value => events.DataPowerTrain2({ statusGearSelectionDrive: value });
-    const idle = () => events.currentState({ application: 'OFF' });
+    const clock = Date.now;
+    let now = clock();
     async function show() {
-        turn(0); idle(); await flush();
+        turn(0); events.currentState(idle); await flush();
         turn(7); await flush();
-        events.currentState({ application: 'DR_ACTIVE', perspective: 3 });
-        assert.strictEqual(commands.pop(), 'HL');
+        now++;
+        events.currentState(mosaic);
+        assert.strictEqual(commands.pop(), 'HLFL');
     }
     try {
-        idle(); turn(7); await flush();
+        Date.now = () => now;
+        events.currentState(idle); turn(7); await flush();
         assert.deepStrictEqual(calls, [], 'startup without a gear sample');
         gear('R'); gear(255); turn(8); await flush();
         assert.deepStrictEqual(calls, [], 'invalid sample cannot clear reverse');
@@ -126,7 +130,7 @@ module.exports = async function lifecycleTest(root) {
         assert.strictEqual(commands.pop(), '0');
         await flush();
         const before = calls.length;
-        turn(7); idle(); await flush();
+        turn(7); events.currentState(idle); await flush();
         assert.strictEqual(calls.length, before);
         events.powerStateDetailed('FULL_ON_USER_ON');
         await flush();
@@ -146,7 +150,7 @@ module.exports = async function lifecycleTest(root) {
         assert.deepStrictEqual(calls.slice(-2), ['clientDetach', 'clientDetach']);
         assert.strictEqual(closed, 7); // four vehicle watches and three turns
         assert.deepStrictEqual(commands, ['0']);
-    } finally { await session.stop(); }
+    } finally { Date.now = clock; await session.stop(); }
 
     const causes = ['reverse', 'invalid', 'hazards', 'opposite', 'panic', 'disable', 'sleep', 'shutdown', 'parking'];
     const kit = require(path.join(root, 'kit/signals'));
@@ -188,7 +192,8 @@ async function interruption(background, screen, side, phase, cause) {
     const events = {}, commands = [], clients = new Set();
     const app = new EventEmitter(), config = { screen, centreCorner: 'topRight', enabled: true, hideDelay: 2, sides: 'both' };
     const link = { prepare: () => true, status: 'ready', send(c) { commands.push(c); }, tick() {} };
-    const perspective = side === 7 ? 3 : 4;
+    const clock = Date.now;
+    let now = clock();
     let change, panic, complete, readers = 0, cookie = 0, requests = 0;
     const session = await background({
         app, log: console, onPanic(fn) { panic = fn; },
@@ -210,7 +215,7 @@ async function interruption(background, screen, side, phase, cause) {
                 assert(clients.has(args.cookie));
                 if (method === 'clientDetach') return clients.delete(args.cookie);
                 assert.strictEqual(method, 'changeState');
-                assert([3, 4].includes(args.desiredState.perspective));
+                assert.deepStrictEqual(args.desiredState, mosaic);
                 requests++;
                 if (phase === 'requesting') return new Promise(resolve => { complete = resolve; });
             },
@@ -218,8 +223,6 @@ async function interruption(background, screen, side, phase, cause) {
     }, link);
     const turn = events.StatusFunctionsIndicators;
     const gear = value => events.DataPowerTrain2({ statusGearSelectionDrive: value });
-    const active = { application: 'DR_ACTIVE', perspective };
-    const idle = { application: 'OFF' };
     const cancel = {
         reverse: () => gear('R'), invalid: () => gear(255),
         hazards: () => turn(6), opposite: () => turn(side === 7 ? 8 : 7),
@@ -228,6 +231,7 @@ async function interruption(background, screen, side, phase, cause) {
         shutdown: () => app.emit('shutdown'), parking: () => events.currentState({ application: 'RFK' }),
     };
     try {
+        Date.now = () => now;
         gear('P');
         events.currentState(idle);
         await flush();
@@ -239,23 +243,23 @@ async function interruption(background, screen, side, phase, cause) {
         const late = events.CurrentState;
         const shown = phase === 'live' || phase === 'delay';
         if (shown) {
-            events.currentState(active);
+            now++;
+            events.currentState(mosaic);
             link.status = 'visible';
             if (phase === 'delay') turn(0);
         }
         cancel[cause]();
         if (complete) complete();
         await flush();
-        late(active);
+        late(mosaic);
         await flush();
         if (cause !== 'shutdown' && cause !== 'parking') events.currentState(idle);
         await flush();
-        const expected = screen === 'cluster' ? (side === 7 ? 'CL' : 'CR') : 'HR';
+        const expected = screen === 'cluster' ? (side === 7 ? 'CLFL' : 'CRFR') : (side === 7 ? 'HRFL' : 'HRFR');
         assert.strictEqual(requests, phase === 'checking' ? 0 : cause === 'opposite' ? 2 : 1);
-        const stoppedPreparation = phase !== 'checking';
         if (shown) assert.deepStrictEqual(commands, [expected, '0']);
         else assert(commands.every(command => command === '0'), 'interrupted turn must never publish video');
-    } finally { await session.stop(); }
+    } finally { Date.now = clock; await session.stop(); }
     assert.strictEqual(clients.size, 0);
     assert.strictEqual(readers, 0);
 }
@@ -265,7 +269,6 @@ async function interruption(background, screen, side, phase, cause) {
 async function queuedRequest(background, kit, operation, cause) {
     const events = {}, calls = [], warnings = [], app = new EventEmitter();
     const config = { enabled: true, screen: 'cluster', sides: 'both', hideDelay: 2 };
-    const idle = { application: 'OFF' };
     const link = { prepare: () => true, status: 'ready', send(command) { assert.strictEqual(command, '0'); }, tick() {} };
     const proxy = { callMethod(method, args) {
         if (operation === 'changeState' && method === 'changeState') {
@@ -311,8 +314,8 @@ async function queuedRequest(background, kit, operation, cause) {
         disable: () => { config.enabled = false; change('enabled'); },
         sleep: () => events.powerStateDetailed('SHUTDOWN_MODE_USER_OFF'),
         shutdown: () => app.emit('shutdown'), parking: () => events.currentState({ application: 'RFK' }),
-        other: () => events.currentState({ application: 'DR_ACTIVE', perspective: 4 }),
-        sameView: () => events.currentState({ application: 'DR_ACTIVE', perspective: 3 }),
+        other: () => events.currentState(active(4)),
+        sameView: () => events.currentState(mosaic),
         secondary: () => events.CurrentState({ application: 'TOPREARVIEW' }),
         secondaryLost: () => { secondary.available = false; },
         link: () => { link.status = 'offline'; },
@@ -376,7 +379,7 @@ async function queuedRequest(background, kit, operation, cause) {
 // A cancelled request cannot authorize a frame. Its replacement may proceed
 // after release, and a late attach reply must still be released on shutdown.
 async function queueRecovery(root, kit) {
-    const sent = [], frames = [], idle = { application: 'OFF' };
+    const sent = [], frames = [];
     let finishAttach;
     const proxy = { callMethod(method, args) {
         sent.push(method === 'changeState' ? args.desiredState.perspective : method);
@@ -396,16 +399,16 @@ async function queueRecovery(root, kit) {
     update('left');
     update('right');
     await camera.pending;
-    update('right', { application: 'DR_ACTIVE', perspective: 3 });
+    update('right', mosaic); // Same perspective, but the old client no longer owns it.
     update('right'); // A change of state must not cancel the queued release.
     await camera.pending;
     await attach('right');
     update('right');
     await camera.pending;
-    update('right', { application: 'DR_ACTIVE', perspective: 4 });
+    update('right', active(10));
     await shutdown();
-    assert.deepStrictEqual(frames, ['0', 'CR', '0']);
-    assert.deepStrictEqual(sent, ['clientAttach', 'clientDetach', 'clientAttach', 4, 'clientDetach']);
+    assert.deepStrictEqual(frames, ['0', 'CRFR', '0']);
+    assert.deepStrictEqual(sent, ['clientAttach', 'clientDetach', 'clientAttach', 7, 'clientDetach']);
 
     update('left');
     await flush();
@@ -421,7 +424,6 @@ async function frameTimeout(background, screen) {
     let now = clock();
     const events = {}, calls = [], commands = [], warnings = [];
     const config = { enabled: true, screen, centreCorner: 'topRight', sides: 'both', hideDelay: 3 };
-    const idle = { application: 'OFF' }, active = { application: 'DR_ACTIVE', perspective: 3 };
     const link = { prepare: () => true, status: 'ready', tick() {}, send(command) { commands.push(command); this.status = 'ready'; } };
     const session = await background({
         app: new EventEmitter(), log: { info() {}, warn: msg => warnings.push(msg) }, onPanic() {},
@@ -443,14 +445,25 @@ async function frameTimeout(background, screen) {
         turn(7);
         await flush();
         now += 1200; // Camera confirmation and first picture have separate budgets.
-        events.currentState(active);
-        assert.strictEqual(commands.pop(), screen === 'cluster' ? 'CL' : 'HR');
+        events.currentState(mosaic);
+        events.CurrentState(mosaic);
+        assert.strictEqual(commands.pop(), screen === 'cluster' ? 'CLFL' : 'HRFL');
+    }
+    function advance(ms) {
+        // Keep camera authorization fresh while the display remains unconfirmed.
+        const end = now + ms;
+        while (now + 1000 < end) {
+            now += 1000;
+            events.currentState(mosaic);
+            events.CurrentState(mosaic);
+        }
+        now = end;
     }
     try {
         Date.now = () => now;
         events.DataPowerTrain2({ statusGearSelectionDrive: 'P' });
         await start();
-        now += 2999;
+        advance(2999);
         turn(7);
         assert.deepStrictEqual(commands, []);
         now++;
@@ -467,14 +480,15 @@ async function frameTimeout(background, screen) {
         await start();
         if (screen === 'cluster') {
             link.status = 'clusterFull';
-            now += 5100;
+            advance(5100);
             turn(7);
             assert.strictEqual(session.snapshot().status, 'Cluster video busy');
+            link.status = 'ready';
         }
-        now += 2999;
+        advance(2999);
         link.status = 'visible';
         turn(7);
-        now += 5000;
+        advance(5000);
         turn(7);
         assert.strictEqual(session.snapshot().status, 'Live video');
         assert.deepStrictEqual(commands, []);

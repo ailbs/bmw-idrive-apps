@@ -1,10 +1,11 @@
 'use strict';
-const { VIEW } = require('./camera-state');
+const { MOSAIC_REQUEST } = require('./camera-state');
 
 // One ICAM client per active Turn. The video service may stay warm while idle,
 // but camera ownership remains demand-driven. Video readiness never changes it.
 class Camera {
-    constructor(call, log) {
+    constructor(call, log, samples) {
+        this.samples = samples;
         this.call = call;
         this.log = log;
         this.cookie = null;
@@ -74,11 +75,11 @@ class Camera {
     select(turn, retry) {
         this.owner = turn;
         this.retried = retry;
-        if (!retry) this.acceptedAt = null;
-        const desiredState = { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: VIEW[turn.side] };
-        this.issue(turn, 'changeState', { cookie: this.cookie, desiredState }, () => {
-            this.acceptedAt = Date.now();
-            this.log.info('Camera ' + turn.side + ' changeState returned, attempt=' + (retry ? 2 : 1));
+        if (!retry) this.accepted = null;
+        this.issue(turn, 'changeState', { cookie: this.cookie, desiredState: MOSAIC_REQUEST }, () => {
+            this.accepted = { at: Date.now(), sequence: this.samples.sequence };
+            this.log.info('Camera ' + turn.side + ' changeState returned, attempt=' + (retry ? 2 : 1) +
+                ' perspective=' + MOSAIC_REQUEST.perspective);
         }, retry);
     }
     issue(turn, method, args, accept, retry = false) {

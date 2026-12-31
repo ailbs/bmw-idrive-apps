@@ -60,6 +60,7 @@ public:
         uint64_t aus_marker = 0;   /* of them, ended by the marker bit */
         uint64_t gaps = 0;      /* sequence-number discontinuities */
         uint64_t lost = 0;      /* packets missing by sequence number, over all gaps */
+        uint64_t duplicates = 0; /* repeats of the last packet, no loss */
         uint64_t dropped = 0;   /* NAL units or fragments discarded (loss, unsupported) */
         uint64_t bad = 0;       /* datagrams that are not a parseable RTP H.264 packet */
         uint64_t bytes = 0;     /* of the RTP packets parsed, with their headers */
@@ -77,6 +78,8 @@ public:
     /* Closes an open VCL access unit after a packet-idle gap. */
     void flush_au(const Sink &sink);
 
+    /* Also valid during the sink that closes a previous timestamp. */
+    uint32_t timestamp() const { return ts_; }
     const Stats &stats() const { return stats_; }
     /* The largest access unit's NAL bytes since the last call; starts again. */
     uint64_t take_largest_au()

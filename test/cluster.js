@@ -16,7 +16,7 @@ module.exports = function clusterTest() {
         socket.write = b => writes.push(b);
         socket.destroy = () => { socket.destroyed = true; };
         receive(socket, route);
-        socket.emit('data', Buffer.from('SC04'));
+        socket.emit('data', Buffer.from('SC05'));
         return socket;
     }
     let socket = connect();
@@ -50,7 +50,7 @@ module.exports = function clusterTest() {
     assert.strictEqual(writes.pop().readUInt16LE(10), 0);
     send(V + 1);
     assert.strictEqual(route.select('CL'), 'V');
-    assert(writes.pop().subarray(8).equals(Buffer.alloc(4)));
+    assert(writes.pop().subarray(8).equals(Buffer.alloc(8)));
     now += 300;
     send(event + 1);
     assert.strictEqual(route.select('CL'), 'R');

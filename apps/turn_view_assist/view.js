@@ -17,16 +17,16 @@ function overview(cv, t, state, settings) {
     const cx = 1158;
     cv.circle(cx - cv.textWidth(title, 40) / 2 - 17, 157, 9, dot);
     cv.text(title, cx + 16, 171, 40, t.text, centre);
-    const hint = status === 'Cluster video busy' ? 'Retrying every 5 s. You can use the centre screen.' :
-        status === 'Cluster display unavailable' ? 'Select Map view or use the centre screen.' :
-        !enabled ? 'Enable the side camera in Settings.' :
-        status === 'Ready' ? { both: 'Signal to see the camera on that side.', left: 'Only a left turn signal shows video.',
-            right: 'Only a right turn signal shows video.' }[sides] : 'Check both sides while parked';
+    const hint = status === 'Cluster video busy' ? 'Trying again every 5 s. You can switch to the centre screen.' :
+        status === 'Cluster display unavailable' ? 'Select Map view in the cluster or use the centre screen.' :
+        !enabled ? 'Enable the camera in Settings.' :
+        status === 'Ready' ? { both: 'Signal left or right to see the camera view.', left: 'The view opens only when you signal left.',
+            right: 'The view opens only when you signal right.' }[sides] : 'While parked, check that the view matches what you see.';
     cv.text(hint, cx, 219, 25, '#bac2ce', centre);
 
     const columns = [
         ['Turn View Assist', enabled ? 'Enabled' : 'Disabled'],
-        ['Camera display', settings.display('screen')],
+        ['Display', settings.display('screen')],
         ['Blind spot warning', settings.get('blindSpot') ? 'Enabled' : 'Disabled'],
     ];
     columns.forEach(([label, value], i) => {
@@ -46,9 +46,9 @@ function about(cv, t, spec) {
     cv.fillRect(x + 20, 109, 29, 5, t.text);
     for (const d of [-1, 1]) cv.stroke([[x+34+d*44,129],[x+34+d*55,144],[x+34+d*44,159]], 4, t.text);
     cv.text(spec.title, x + 116, 159, 46, t.text, { font: 'bold' });
-    cv.text('The turn signal opens the camera on that side.', 80, 262, 28, t.text);
-    cv.text('Live view only. No video is saved.', 80, 320, 26, t.dim);
-    cv.text('Requires Surround View', 80, 424, 24, '#b6c0cc');
+    cv.text('See what is beside and behind your car when you signal.', 80, 262, 28, t.text);
+    cv.text('The app does not record video.', 80, 320, 26, t.dim);
+    cv.text('Requires BMW Surround View', 80, 424, 24, '#b6c0cc');
     [['Version', spec.version], ['Author', spec.vendor], ['GitHub', 'github.com/' + spec.vendor], ['Platform', 'BMW iDrive 7']].forEach(([label, value], i) => {
         const y = 142 + i * 94;
         cv.text(label, 941, y, 29, t.dim);
@@ -71,42 +71,40 @@ function settingsPane(cv, t, row, settings) {
     cv.text(row.label, x, 137, 34, t.text);
     switch (row.key) {
     case 'enabled':
-        line('Signal left or right to see the live view', 204);
-        line('from the camera on that side.', 249);
-        line('Live view only. No video is saved.', 323, true);
+        line('Signal left or right for a live view', 204);
+        line('along that side and behind your car.', 249);
+        line('The app does not record video.', 323, true);
         break;
     case 'screen':
-        line(settings.get('screen') === 'centre' ? 'Video appears on the centre screen.' : 'Video fills the map area in the cluster.', 204);
-        line('Only one display shows video at a time.', 278, true);
+        line(settings.get('screen') === 'centre' ? 'The view opens on the centre screen.' : 'The view fills the map area in the cluster.', 204);
+        line('Only one screen can show the view at a time.', 278, true);
         break;
     case 'centreCorner':
-        line('The live camera view stays in the', 204);
-        line(settings.get('centreCorner') === 'topLeft' ? 'top left of the centre screen.' : 'top right of the centre screen.', 249);
-        line('The signal selects the camera.', 323, true);
+        line('Whichever way you signal, the window', 204);
+        line(settings.get('centreCorner') === 'topLeft' ? 'stays in the top left corner of the screen.' : 'stays in the top right corner of the screen.', 249);
         break;
     case 'centreSize':
-        line('Choose the size of the centre screen', 204);
-        line('camera window. The aspect ratio stays fixed.', 249);
-        line('The next turn uses a changed size.', 323, true);
+        line('The picture keeps its shape at any size.', 204);
+        line('The new size applies next time you signal.', 278, true);
         break;
     case 'sides':
-        line({ both: 'Both left and right signals show video.', left: 'Only a left turn signal shows video.',
-            right: 'Only a right turn signal shows video.' }[settings.get('sides')], 204);
-        line('Hazard lights cancel the view.', 278, true);
+        line({ both: 'Either turn signal opens the camera view.', left: 'The view opens only when you signal left.',
+            right: 'The view opens only when you signal right.' }[settings.get('sides')], 204);
+        line('Turning on the hazard lights closes the view.', 278, true);
         break;
     case 'blindSpot':
-        line('Show the mirror warning for the', 204);
-        line('side shown in the camera view.', 249);
-        line('Requires lane change warning.', 323, true);
-        line('Always check your mirrors.', 368, true);
+        line('When the mirror warning light comes on,', 204);
+        line('an amber strip lights up on the same side.', 249);
+        line('Requires BMW Lane Change Warning.', 323, true);
+        line('Always check your mirrors before moving over.', 368, true);
         break;
     case 'hideDelay':
         if (settings.get('hideDelay')) {
-            line('When the signal ends, live video stays', 204);
-            line(translate('on screen for {time} before closing.').replace('{time}', translate(row.value)), 249);
-        } else line('Video closes when the signal ends.', 204);
-        line('Reverse or hazard lights close the', 323, true);
-        line('view immediately.', 368, true);
+            line('After the signal switches off,', 204);
+            line(translate('the live view stays on for {time}.').replace('{time}', translate(row.value)), 249);
+        } else line('The view closes as soon as the signal stops.', 204);
+        line('The view closes immediately if you', 323, true);
+        line('reverse or turn on the hazard lights.', 368, true);
         break;
     default:
         if (row.value) line(row.value, 204);

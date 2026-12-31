@@ -8,6 +8,21 @@ namespace {
 
 bool is_vcl(unsigned type) { return type >= 1 && type <= 5; }
 
+/* Validate the whole STAP-A before the sink sees any member. A trailing
+ * short length must not let a leading slice reach a decoder callback. */
+bool valid_stap(const uint8_t *p, size_t n)
+{
+    if (n < 4) return false;
+    for (size_t i = 1; i < n;) {
+        if (n - i < 2) return false;
+        const size_t size = size_t(p[i] << 8 | p[i + 1]);
+        i += 2;
+        if (!size || size > n - i) return false;
+        i += size;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
@@ -29,6 +44,11 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
     }
     if (head >= end) { stats_.bad++; return false; }
 
+    const uint8_t *p = pkt + head;
+    const size_t n = end - head;
+    const unsigned type = p[0] & 0x1f;
+    if (type == 24 && !valid_stap(p, n)) { stats_.bad++; return false; }
+
     const bool marker = pkt[1] & 0x80;
     const uint16_t seq = (uint16_t)(pkt[2] << 8 | pkt[3]);
     const uint32_t ts = (uint32_t)pkt[4] << 24 | (uint32_t)pkt[5] << 16 | (uint32_t)pkt[6] << 8 | pkt[7];
@@ -36,7 +56,7 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
     stats_.bytes += len;
 
     if (have_seq_ && seq == seq_ && ts == ts_) {
-        stats_.dropped++;
+        stats_.duplicates++;
         return true;
     }
     if (have_seq_ && seq != (uint16_t)(seq_ + 1)) {
@@ -59,9 +79,6 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
     ts_ = ts;
     have_ts_ = true;
 
-    const uint8_t *p = pkt + head;
-    const size_t n = end - head;
-    const unsigned type = p[0] & 0x1f;
     vcl_done_ = false;
     bool ok = true;
     if (type >= 1 && type <= 23) {
@@ -70,10 +87,8 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
         /* STAP-A: entries of a 16-bit size and a NAL unit. */
         size_t i = 1;
         while (i < n) {
-            if (i + 2 > n) { ok = false; break; }
-            size_t sz = (size_t)(p[i] << 8 | p[i + 1]);
+            const size_t sz = size_t(p[i] << 8 | p[i + 1]);
             i += 2;
-            if (sz == 0 || i + sz > n) { ok = false; break; }
             deliver(p + i, sz, sink);
             i += sz;
         }

@@ -38,9 +38,11 @@ int run(int fd, const char *bus, const char *device, const std::string &clusterP
     display::Control control(fd);
     Receiver::Picture picture;
     using Clock = woc::PacketQueue;
-    int32_t selected = 0;
+    int32_t selected = 0, fusion = 0;
     auto apply = [&](const display::Command &cmd) {
         const auto now = Clock::now_us();
+        // A renewal or promotion must keep the original source.
+        if ((cmd.id == selected || cmd.id == -selected) && cmd.fusion != fusion) return false;
         if (cmd.id == selected) {
             if (selected <= 0) return true;
             return centreScreen.active() ? centreScreen.renew(cmd, now)
@@ -50,7 +52,8 @@ int run(int fd, const char *bus, const char *device, const std::string &clusterP
         clusterScreen.select(cmd, now);
         centreScreen.select(cmd, now);
         selected = cmd.id;
-        receiver.select(selected);
+        fusion = cmd.fusion;
+        receiver.select(selected, cmd.fusion);
         return true;
     };
     auto reply = [&](int32_t word) {
@@ -58,7 +61,7 @@ int run(int fd, const char *bus, const char *device, const std::string &clusterP
     };
 
     // Both endpoints are on the same little-endian x86-64 host.
-    if (!send_all(fd, "SC04", 4)) return 1;
+    if (!send_all(fd, "SC05", 4)) return 1;
     pollfd fds[] = {{fd, POLLIN, 0}, {receiver.readyFd(), POLLIN, 0}};
     bool commandComplete = true;
     while (!stopped) {

@@ -280,6 +280,7 @@ mfxStatus MFXVideoVPP_RunFrameVPPAsync(mfxSession, mfxFrameSurface1 *in, mfxFram
         calls.push_back("vpp-out shifted");
     else if ((uintptr_t)out->Data.Y % 4096 || out->Data.Pitch % 64)
         calls.push_back("vpp-out unaligned");
+    out->Data.TimeStamp = in->Data.TimeStamp;
     const mfxFrameInfo &o = out->Info;
     for (unsigned r = 0; r < o.CropH; r++)
         memset(out->Data.Y + (size_t)r * out->Data.Pitch, (int)in->Data.FrameOrder, o.CropW);

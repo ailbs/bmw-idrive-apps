@@ -1,11 +1,12 @@
 'use strict';
 // The application owns the camera session. Simulate only the vehicle and display endpoints.
+const { prepareCommand } = require('../apps/turn_view_assist/link');
 const { Route } = require('../tools/turn-view-assist-service/bridge');
 const { centreLayout } = require('../tools/turn-view-assist-service/screens');
 const { W, H } = require('../tools/turn-view-assist-service/frames');
 
 const area = { x: 108, y: 82, w: 1790, h: 638 };
-const perspectives = { 3: 'left', 4: 'right' };
+const sides = { L: 'left', R: 'right' };
 
 async function attach(hu, impl, publish) {
     const ctx = hu.ctx;
@@ -15,7 +16,7 @@ async function attach(hu, impl, publish) {
         { statusGearSelectionDrive: value });
     const diagnostic = require('./blindspot').install(hu);
     const { geometry, centreGeometry, pulse } = require('../tools/turn-view-assist-service/warning');
-    let side, cameraTimer;
+    let cameraTimer;
     ctx.signals.call = async (proxy, method, args, timeout, whenIdle, canDispatch) => {
         if (whenIdle && !whenIdle()) return 'BUSY';
         if (canDispatch) {
@@ -26,10 +27,13 @@ async function attach(hu, impl, publish) {
         case 'sendTasuRequest': return diagnostic(args);
         case 'clientAttach': return 11;
         case 'changeState':
-            side = perspectives[args.desiredState.perspective];
-            if (!side) throw new Error('Unsupported camera perspective');
+            if (args.desiredState.perspective !== 7) throw new Error('Unsupported camera perspective');
             clearTimeout(cameraTimer);
-            cameraTimer = setTimeout(() => state(args.desiredState), 30);
+            // The simulator has no proxy refresh. Keep the grant fresh until detach.
+            cameraTimer = setTimeout(function confirm() {
+                cameraTimer = setTimeout(confirm, 1000);
+                state(args.desiredState);
+            }, 30);
             break;
         case 'clientDetach':
             clearTimeout(cameraTimer);
@@ -39,8 +43,8 @@ async function attach(hu, impl, publish) {
         }
     };
 
-    // HL/HR select a corner. The camera perspective supplies the side even during delayed hide.
-    let warning = '', started;
+    // The decoder command selects the preview side. HL/HR only select a corner.
+    let side, warning = '', started;
     const route = new Route(cmd => ({
         frame() {
             const brightness = !warning ? 0 : warning[1] === '1' ? 1 : pulse(Date.now() - started);
@@ -58,7 +62,8 @@ async function attach(hu, impl, publish) {
         close() { publish({ t: 'tvaview', cmd: '0' }); },
     }), Date.now);
     // The simulated decoder receives the same warning level and phase as the native one.
-    route.connect((id, command, lamp, phase) => {
+    route.connect((id, command, lamp, phase, fusion) => {
+        side = sides[fusion];
         warning = lamp;
         started = Date.now() - phase;
         if (id < 0) route.prepared(-id);
@@ -71,7 +76,7 @@ async function attach(hu, impl, publish) {
     }
     const link = {
         prepare(side) {
-            this.send(side === 'left' ? 'PL' : 'PR');
+            this.send(prepareCommand(side));
             return route.armed;
         },
         status: 'ready',

@@ -2,6 +2,8 @@
 #include "receiver.h"
 #include "video_profile.h"
 #include "stream.h"
+#include "mosaic_frames.h"
+#include <memory>
 #include <cerrno>
 #include <cstdio>
 #include <unistd.h>
@@ -16,7 +18,7 @@ bool Receiver::start(const char *bus, const char *device) {
     std::string error;
     if (!avb_.start(bus, [this](const uint8_t *p, size_t n) {
         const auto id = capture_.load();
-        const auto wanted = wanted_.load();
+        const auto wanted = wanted_.load().id;
         if (id && (id == wanted || id == -wanted)) queue_.push(p, n, id);
     }, &error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
@@ -37,15 +39,15 @@ bool Receiver::start(const char *bus, const char *device) {
 
 Receiver::~Receiver() {
     if (worker_.joinable()) {
-        wanted_.store(0);
+        wanted_.store({0, 0});
         queue_.close();
         worker_.join();
         close(ready_[0]);
     }
 }
 
-void Receiver::select(int32_t id) {
-    wanted_.store(id);
+void Receiver::select(int32_t id, int32_t fusion) {
+    wanted_.store({id, fusion});
     queue_.wake();
 }
 
@@ -87,6 +89,8 @@ void Receiver::decode(const char *device, std::string &error) {
     bool firstPacket = false, firstFrame = false;
     int64_t outputsAfterGuard = 0;
     bool earlySequence = false, missingTimestamp = false;
+    std::unique_ptr<fusion::Capture> fusionView;
+    fusion::Origins origins;
     Stream stream(device, [&](const woc::VideoFrame &f) {
         if (f.corrupted || !f.atlas || f.atlas->size() != video::FrameBytes) return;
         if (!firstFrame) {
@@ -94,22 +98,36 @@ void Receiver::decode(const char *device, std::string &error) {
             std::fprintf(stderr, "First decoded frame request=%d elapsed_ms=%lld\n", request,
                          (long long)((Clock::now_us() - started) / 1000));
         }
+        if (fusionView) {
+            if (!publishAfter || wanted_.load().id != request) return;
+            const auto older = fusionView->compose(f, origins.at(f.held), publishAfter, Clock::now_us());
+            if (older && wanted_.load().id == request) post(request, older, &fusionView->pixels());
+            return;
+        }
         // Decode continuously, but never forward a frame during preparation.
+        // Even a rejected residual mosaic can reveal missing timestamps.
+        // Record that before filtering so the post-guard reset still runs.
         const bool early = !publishAfter || arrived < publishAfter;
-        if ((early || earlySequence) && f.held < 0) missingTimestamp = true;
-        if (missingTimestamp || early) return;
+        if ((early || earlySequence) && origins.missingTimestamp(f)) missingTimestamp = true;
+        if (missingTimestamp || early || !origins.permitsSide(f)) return;
         // A delayed decoder can return a pre-authorization surface on a new input.
         ++outputsAfterGuard;
         if (f.held >= outputsAfterGuard) return;
 #ifdef TVA_HOST_TEST
         test_pause();
 #endif
-        if (wanted_.load() == request) post(request, arrived, f.atlas);
+        if (wanted_.load().id == request) post(request, arrived, f.atlas);
+    });
+
+    stream.onUnit([&](uint32_t serial, const uint8_t *unit, size_t size) {
+        origins.submit(serial, stream.timestamp(), stream.arrived(), unit, size);
+        if (fusionView) fusionView->submitted(origins.at(0));
     });
 
     Clock::Packet packet;
     while (!queue_.closed()) {
-        const auto next = wanted_.load();
+        const auto selection = wanted_.load();
+        const auto next = selection.id;
         if (next != selected) {
             const bool promote = next > 0 && selected == -next;
             selected = next;
@@ -119,18 +137,21 @@ void Receiver::decode(const char *device, std::string &error) {
             if (!promote) {
                 capture_.store(0);
                 request = next < 0 ? -next : next;
+                fusionView.reset();
+                if (selection.fusion)
+                    fusionView = std::make_unique<fusion::Capture>(selection.fusion == 'L', request, now);
                 started = now;
                 firstPacket = firstFrame = false;
                 earlySequence = missingTimestamp = false;
-                if (!stream.select(request, &error)) return;
-                if (wanted_.load() != selected) continue;
+                if (!stream.select(request, &error, bool(fusionView))) return;
+                if (wanted_.load().id != selected) continue;
                 capture_.store(request);
                 if (next < 0) post(next, 0, nullptr);
             }
         }
         if (!queue_.pop(&packet, -1) || packet.source != request) continue;
         // A stop or new request can wake pop with an old packet still queued.
-        const auto wanted = wanted_.load();
+        const auto wanted = wanted_.load().id;
         if (wanted != selected && wanted != request) continue;
         arrived = packet.arrived_us;
         if (!firstPacket) {

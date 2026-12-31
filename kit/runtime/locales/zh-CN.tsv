@@ -15,66 +15,64 @@ Next page	下一页
 Previous page	上一页
 (default)	（默认）
 Turn View Assist	转向辅助
-Show side camera	显示侧面摄像头
-Camera display	显示位置
+Turn signal camera	转向影像
+Display	显示位置
 Instrument cluster	仪表盘
 Centre screen	中控屏
-Window position	中控画面位置
-Window size	中控画面大小
-Choose the size of the centre screen	选择中控画面大小
-camera window. The aspect ratio stays fixed.	摄像头窗口，画面比例保持不变。
-The next turn uses a changed size.	下一次打转向灯时使用新尺寸。
+Window position	窗口位置
+Window size	窗口大小
+The picture keeps its shape at any size.	调整窗口大小不会改变画面比例。
+The new size applies next time you signal.	新设置会在下次打转向灯时生效。
 Top left	左上角
 Top right	右上角
-Vehicle signal unavailable	车辆信号不可用
+Vehicle signal unavailable	未收到车辆信号
 Reverse gear	倒车中
-Waiting for video service	等待视频服务
-Retrying every 5 s. You can use the centre screen.	每 5 秒重试一次，也可切换到中控屏。
-Select Map view or use the centre screen.	请在仪表选择地图视图，或切换到中控屏。
-Camera unavailable	摄像头不可用
-Hazard lights	双闪开启
+Waiting for video service	正在连接视频服务
+Trying again every 5 s. You can switch to the centre screen.	每 5 秒自动重试一次，也可以改用中控屏。
+Select Map view in the cluster or use the centre screen.	请把仪表盘切到地图视图，或改用中控屏。
+Camera unavailable	摄像头暂时不可用
+Hazard lights	双闪已开启
 Camera in use	摄像头已占用
-Cluster video busy	仪表视频通道已占满
-Cluster display unavailable	仪表显示不可用
+Cluster video busy	仪表盘正忙
+Cluster display unavailable	仪表盘无法显示影像
 Live video	实时画面
-Waiting for camera	等待摄像头
-Check both sides while parked	请在驻车时检查左右画面
+Waiting for camera	正在等待画面
+While parked, check that the view matches what you see.	请停车后核对画面与实景是否一致。
 About	关于
 Author	作者
-Delay after signal ends	转向灯关闭后延迟收起
+Close after signal ends	画面保留时间
 Immediately	立即收起
-Trigger direction	触发方向
+Turn signals	转向灯联动
 Both sides	左右两侧
 Left only	仅左侧
 Right only	仅右侧
-Closing soon	延迟收起中
-The turn signal opens the camera on that side.	打转向灯时，自动显示同侧摄像头的实时画面。
-Live view only. No video is saved.	仅显示实时画面，不保存视频。
-Requires Surround View	需要原厂环视摄像头
+Closing soon	画面即将收起
+See what is beside and behind your car when you signal.	打转向灯时，可以同时看到车旁和车后的路况。
+The app does not record video.	本应用不会录像。
+Requires BMW Surround View	需要配备 BMW 原厂环视系统
 Platform	适用平台
 1 s	1 秒
 2 s	2 秒
 3 s	3 秒
 
 # Setting descriptions
-Signal left or right to see the live view	打转向灯时，自动显示同侧
-from the camera on that side.	摄像头的实时画面。
-Video appears on the centre screen.	画面显示在中控屏上。
-Video fills the map area in the cluster.	画面显示在仪表盘中央的地图区域。
-Only one display shows video at a time.	一次只在一块屏幕上显示画面。
-The live camera view stays in the	摄像头画面固定显示在
-top left of the centre screen.	中控屏左上角。
-top right of the centre screen.	中控屏右上角。
-The signal selects the camera.	转向时只切换画面，位置保持不变。
-Both left and right signals show video.	左转和右转时都显示同侧画面。
-Only a left turn signal shows video.	仅在打左转向灯时显示左侧画面。
-Only a right turn signal shows video.	仅在打右转向灯时显示右侧画面。
-Hazard lights cancel the view.	开启双闪时，画面立即收起。
-When the signal ends, live video stays	转向灯关闭后，实时画面继续显示
-on screen for {time} before closing.	{time}，然后自动收起。
-Video closes when the signal ends.	转向灯关闭后，画面立即收起。
-Reverse or hazard lights close the	挂入倒挡或开启双闪时，画面
-view immediately.	立即收起。
+Signal left or right for a live view	打转向灯时，屏幕会自动显示
+along that side and behind your car.	左后方或右后方的实时画面。
+The view opens on the centre screen.	画面会出现在中控屏上。
+The view fills the map area in the cluster.	画面会显示在仪表盘中央的地图区域。
+Only one screen can show the view at a time.	两块屏幕不能同时显示转向影像。
+Whichever way you signal, the window	无论向左还是向右打灯，
+stays in the top left corner of the screen.	窗口都在中控屏左上角。
+stays in the top right corner of the screen.	窗口都在中控屏右上角。
+Either turn signal opens the camera view.	打左转向灯或右转向灯时都会显示画面。
+The view opens only when you signal left.	只在打左转向灯时显示画面。
+The view opens only when you signal right.	只在打右转向灯时显示画面。
+Turning on the hazard lights closes the view.	打开双闪，画面会立即收起。
+After the signal switches off,	转向灯关闭后，
+the live view stays on for {time}.	画面还会继续显示 {time}。
+The view closes as soon as the signal stops.	转向灯关闭后，画面立即收起。
+The view closes immediately if you	挂入倒挡或打开双闪时，
+reverse or turn on the hazard lights.	画面会立即收起。
 
 # Settings history, stop and recovery
 while starting	启动时
@@ -151,13 +149,13 @@ Too hard to scan? Try Size: Large.	无法扫描时，请选择大码。
 
 # Mirror lamp indication
 Blind spot warning	盲区预警
-Show the mirror warning for the	在转向辅助画面中显示
-side shown in the camera view.	同侧后视镜的预警提示。
-Requires lane change warning.	需要车辆配备变道警告功能。
-Always check your mirrors.	请始终观察后视镜。
-System ready	系统就绪
-Inactive	未运行
-Enable the side camera in Settings.	请在设置中开启侧面摄像头
-Signal to see the camera on that side.	打开转向灯时显示对应侧画面
+When the mirror warning light comes on,	后视镜预警灯亮起时，
+an amber strip lights up on the same side.	画面同一侧也会亮起琥珀色光带。
+Requires BMW Lane Change Warning.	需要配备原厂变道警告功能。
+Always check your mirrors before moving over.	变道前请留意后视镜。
+System ready	已就绪
+Inactive	未开启
+Enable the camera in Settings.	请在设置中开启转向影像。
+Signal left or right to see the camera view.	打转向灯就能看到左后方或右后方的路况。
 Enabled	已开启
 Disabled	已关闭

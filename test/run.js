@@ -13,9 +13,14 @@ const { Route, control } = require('../tools/turn-view-assist-service/bridge');
 const { centreLayout } = require('../tools/turn-view-assist-service/screens');
 const { displayCommand } = require(path.join(appRoot, 'link'));
 const { receive, CentreFile, CENTRE, SIZE } = require('../tools/turn-view-assist-service/frames');
-const idle = { application: 'OFF' };
-const active = (perspective) => ({ application: 'DR_ACTIVE', perspective });
+const { active, idle, mosaic } = require('./camera-fixture');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Deliver the notification after the simulated changeState reply.
+async function confirmView(handlers) {
+    await new Promise(resolve => setImmediate(resolve));
+    handlers.currentState(mosaic);
+}
 
 function indicatorTest() {
     const signal = (active, control) => turnOf({
@@ -63,16 +68,17 @@ function indicatorTest() {
 async function cameraTest() {
     const parking = { application: 'RFK' };
     assert.strictEqual(cameraState(idle, parking), parking);
-    assert.strictEqual(cameraState(parking, active(3)), parking);
-    assert.strictEqual(cameraState(active(3), active(4)), null);
-    assert.strictEqual(cameraState(undefined, active(3)), undefined);
-    assert.deepStrictEqual(cameraState(active(3), idle), active(3));
-    assert.deepStrictEqual(cameraState(idle, active(4)), active(4));
+    assert.strictEqual(cameraState(parking, mosaic), parking);
+    assert.strictEqual(cameraState(mosaic, active(9)), mosaic);
+    assert.deepStrictEqual(cameraState(active(4), idle), active(4));
+    assert.strictEqual(cameraState(undefined, mosaic), undefined);
+    assert.deepStrictEqual(cameraState(mosaic, idle), mosaic);
+    assert.deepStrictEqual(cameraState(idle, active(9)), active(9));
     const calls = [], commands = [];
     const { camera, update } = driveCamera(appRoot, async (name, args) => { calls.push([name, args]); return { cookie: 42 }; },
         (cmd) => commands.push(cmd), console);
     async function step(side, state, screen = 'cluster', time = 10) {
-        const turn = update(side, state, screen, time);
+        const turn = update(side, state, screen, Date.now() + time);
         await camera.pending;
         return turn;
     }
@@ -80,24 +86,24 @@ async function cameraTest() {
     assert.strictEqual(calls.length, 0);
     await step(null, idle);
     await step('left', idle);
-    assert.strictEqual(calls[1][1].desiredState.perspective, 3);
+    assert.deepStrictEqual(calls[1][1].desiredState, mosaic);
     await step('left', idle);
     assert.deepStrictEqual(commands, []);
-    await step('left', active(3));
-    await step('left', active(3), 'topLeft');
-    await step('right', active(3));
-    assert.deepStrictEqual(commands, ['CL', 'HL', '0']);
+    await step('left', mosaic);
+    await step('left', mosaic, 'topLeft');
+    await step('right', mosaic);
+    assert.deepStrictEqual(commands, ['CLFL', 'HLFL', '0']);
     await step('right', idle);
     await step('right', idle);
-    assert.strictEqual(calls[4][1].desiredState.perspective, 4);
-    await step('right', { application: 51, perspective: 4 }, 'topRight');
+    assert.deepStrictEqual(calls[4][1].desiredState, mosaic);
+    await step('right', { application: 51, mode: 50, perspective: 10 }, 'topRight');
     await step('right', { application: 'RFK' });
-    assert.deepStrictEqual(commands.slice(-2), ['HR', '0']);
+    assert.deepStrictEqual(commands.slice(-2), ['HRFR', '0']);
     assert.deepStrictEqual(calls[5], ['clientDetach', { cookie: 42 }]);
     await step(null, idle);
     await step('left', idle);
     const wrong = await step('left', active(4));
-    assert.deepStrictEqual(commands.slice(5), ['0']); // Cancel preparation on the wrong side.
+    assert.deepStrictEqual(commands.slice(5), ['0']); // Refuse a single-camera response.
     assert.strictEqual(wrong.output, '0');
     await step(null, idle);
     await step('left', idle);
@@ -119,7 +125,7 @@ async function cameraTest() {
 }
 
 async function switchTest(target) {
-    for (const [from, to, first, next] of [['left', 'right', 3, 4], ['right', 'left', 4, 3]]) {
+    for (const [from, to, first, next] of [['left', 'right', 'L', 'R'], ['right', 'left', 'R', 'L']]) {
         let release;
         const requests = [], commands = [];
         const { camera, update: drive } = driveCamera(appRoot, async (method, args) => {
@@ -127,29 +133,25 @@ async function switchTest(target) {
             if (method === 'changeState') requests.push(args.desiredState.perspective);
             return 42;
         }, c => commands.push(c), console);
-        const update = (side, state) => drive(side, state, target, 100);
+        const update = (side, state) => drive(side, state, target, Date.now());
         update(null, idle);
         await camera.pending;
         update(from, idle);
         await camera.pending;
-        update(from, active(first));
-        update(to, active(first));
+        update(from, mosaic);
+        update(to, mosaic);
         update(to, idle); // OFF notification arrives before detach completes
-        assert.deepStrictEqual(requests, [first]);
+        assert.deepStrictEqual(requests, [7]);
         release();
         await camera.pending;
         update(to, idle);
         await camera.pending;
         update(to, idle);
         await camera.pending;
-        update(to, active(next));
-        assert.deepStrictEqual(requests, [first, next]);
-        const expected = {
-            cluster: first === 3 ? ['CL', '0', 'CR'] : ['CR', '0', 'CL'],
-            topLeft: ['HL', '0', 'HL'],
-            topRight: ['HR', '0', 'HR'],
-        };
-        assert.deepStrictEqual(commands, expected[target]);
+        update(to, active(9));
+        assert.deepStrictEqual(requests, [7, 7]);
+        const command = side => ({ cluster: 'C' + side, topLeft: 'HL', topRight: 'HR' })[target] + 'F' + side;
+        assert.deepStrictEqual(commands, [command(first), '0', command(next)]);
     }
 }
 
@@ -178,9 +180,8 @@ async function delayTest() {
         callbacks.currentState(idle);
         await wait(5);
         turn(7);
-        await wait(5);
-        callbacks.currentState(active(3));
-        assert.strictEqual(commands.pop(), 'CL');
+        await confirmView(callbacks);
+        assert.strictEqual(commands.pop(), 'CLFL');
     }
     try {
         callbacks.currentState(idle);
@@ -248,34 +249,34 @@ function linkTest() {
         assert(link.prepare('right'));
         link.send('0');
         assert(!link.prepared);
-        link.send('CL');
+        link.send('CLFL');
         socket.emit('data', Buffer.from('RB'));
         assert.strictEqual(link.status, 'clusterFull');
         assert.strictEqual(unavailable, 0);
-        link.send('CL');
+        link.send('CLFL');
         socket.emit('data', Buffer.from('E'));
         assert.strictEqual(link.status, 'clusterUnavailable');
         assert.strictEqual(unavailable, 1);
-        link.send('CL');
-        link.send('CL');
+        link.send('CLFL');
+        link.send('CLFL');
         socket.emit('data', Buffer.from('RV'));
         assert.strictEqual(link.status, 'visible');
-        link.send('CL');
-        link.send('CL');
-        link.send('HL');
+        link.send('CLFL');
+        link.send('CLFL');
+        link.send('HLFR');
         assert.strictEqual(link.status, 'ready');
         socket.emit('data', Buffer.from('V')); // late cluster acknowledgement
         assert.strictEqual(link.status, 'ready');
         socket.emit('data', Buffer.from('ER')); // stale refusal plus current reply
         assert.strictEqual(unavailable, 1);
         assert.strictEqual(link.status, 'ready');
-        link.send('HL');
+        link.send('HLFR');
         socket.emit('data', Buffer.from('V'));
         assert.strictEqual(link.status, 'visible');
-        link.send('HL');
+        link.send('HLFR');
         assert.strictEqual(link.status, 'visible');
         link.send('0');
-        link.send('HL');
+        link.send('HLFR');
         socket.emit('data', Buffer.from('VV'));
         assert.strictEqual(link.status, 'ready');
         assert(!link.prepare('left'));
@@ -284,12 +285,18 @@ function linkTest() {
         socket.emit('close');
         assert.strictEqual(unavailable, 3);
         assert.strictEqual(link.status, 'offline');
-        link.send('HL');
+        link.send('HLFR');
         link.socket = socket;
         link.warning('R1');
-        link.send('HL');
-        link.send('CL');
-        assert.deepStrictEqual(writes.slice(-3), ['HLR1\n', 'HLR1\n', 'CL\n']);
+        link.send('HLFR');
+        link.send('CLFL');
+        assert.deepStrictEqual(writes.slice(-3), ['HLFRR1\n', 'HLFRR1\n', 'CLFL\n']);
+        assert(!link.prepare('left'));
+        link.send(displayCommand('left', 'topRight', 'medium'));
+        link.warning('L1');
+        assert(!link.prepare('right'));
+        link.send(displayCommand('right', 'cluster'));
+        assert.deepStrictEqual(writes.slice(-5), ['PLF\n', 'HR2FL\n', 'HR2FLL1\n', 'PRF\n', 'CRFR\n']);
         socket.destroy = () => {};
         link.tick(false);
         const next = new EventEmitter();
@@ -351,14 +358,16 @@ async function sessionTest() {
         assert.strictEqual(session.snapshot().status, 'Ready');
         callbacks.StatusFunctionsIndicators(8);
         await wait(5);
-        // The proxy is still OFF. Only a matching, active ECU view confirms.
-        callbacks.CurrentState({ application: 'DR_STANDBY', perspective: 4 });
+        // The proxy is still OFF. ECU activity alone cannot confirm the request.
+        callbacks.CurrentState({ application: 'DR_STANDBY', perspective: 7 });
         assert.deepStrictEqual(commands, []);
-        callbacks.CurrentState(active(4));
+        callbacks.CurrentState(active(10));
         await wait(5);
-        callbacks.CurrentState(active(4));
+        callbacks.CurrentState(active(10));
         await wait(5);
-        assert.deepStrictEqual(commands, ['CR']);
+        assert.deepStrictEqual(commands, []);
+        await confirmView(callbacks);
+        assert.deepStrictEqual(commands, ['CRFR']);
         link.status = 'clusterFull';
         callbacks.StatusFunctionsIndicators(8);
         assert.strictEqual(session.snapshot().status, 'Cluster video busy');
@@ -368,14 +377,14 @@ async function sessionTest() {
         link.status = 'clusterUnavailable';
         callbacks.StatusFunctionsIndicators(8);
         assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
-        assert.deepStrictEqual(commands.splice(0), ['CR', '0']);
+        assert.deepStrictEqual(commands.splice(0), ['CRFR', '0']);
         assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
         await wait(5);
         assert.strictEqual(closed, 1);
         link.status = 'ready'; // acknowledgement of the stop command
         callbacks.currentState(idle);
         callbacks.StatusFunctionsIndicators(8);
-        oldSample(active(4));
+        oldSample(active(9));
         assert.strictEqual(session.snapshot().status, 'Cluster display unavailable');
         assert.strictEqual(calls.length, 3);
         assert.strictEqual(opened, 1);
@@ -383,14 +392,14 @@ async function sessionTest() {
         await wait(5);
         callbacks.StatusFunctionsIndicators(8);
         await wait(5);
-        oldSample(active(4));
+        oldSample(active(9));
         assert.deepStrictEqual(commands, []);
-        callbacks.currentState(active(4));
-        assert.strictEqual(commands.pop(), 'HL'); // Right camera, fixed left window.
+        await confirmView(callbacks);
+        assert.strictEqual(commands.pop(), 'HLFR'); // Right camera, fixed left window.
         const beforeMove = calls.length;
         config.centreCorner = 'topRight';
         change('centreCorner');
-        assert.strictEqual(commands.pop(), 'HR');
+        assert.strictEqual(commands.pop(), 'HRFR');
         assert.strictEqual(calls.length, beforeMove);
         assert.notStrictEqual(session.snapshot().status, 'Cluster display unavailable');
         link.status = 'ready';
@@ -406,18 +415,17 @@ async function sessionTest() {
         await wait(5);
         callbacks.StatusFunctionsIndicators(7);
         await wait(5);
-        // The first signal only creates the demand-driven camera client. Do
-        // not feed an active camera state until the next signal attempt.
+        // Cancel the first signal before a camera confirmation arrives.
         callbacks.StatusFunctionsIndicators(0);
+        assert.strictEqual(commands.pop(), '0');
         await wait(5);
         callbacks.currentState(idle);
         callbacks.StatusFunctionsIndicators(7);
         await wait(5);
         callbacks.currentState(idle);
+        await confirmView(callbacks);
         await wait(5);
-        callbacks.currentState(active(3));
-        await wait(5);
-        assert.strictEqual(commands.pop(), 'HR');
+        assert.strictEqual(commands.pop(), 'HRFL');
         panic(true);
         assert.strictEqual(commands.pop(), '0');
         await wait(5);
@@ -432,22 +440,25 @@ async function sessionTest() {
             callbacks.StatusFunctionsIndicators(0);
             await wait(5);
             assert.strictEqual(opened, closed);
+            callbacks.currentState(idle);
             callbacks.StatusFunctionsIndicators(8);
             await wait(5);
             callbacks.currentState(idle);
             await wait(5);
-            callbacks.CurrentState(active(4));
+            callbacks.CurrentState(active(10));
             await wait(5);
-            assert.strictEqual(commands.pop(), 'HR', cause);
+            assert.deepStrictEqual(commands, [], cause);
+            await confirmView(callbacks);
+            assert.strictEqual(commands.pop(), 'HRFR', cause);
             if (cause === 'offline') xview.available = false;
             if (cause === 'parking') callbacks.CurrentState({ application: 'RFK' });
-            if (cause === 'released') {
-                callbacks.currentState(active(4));
-                callbacks.currentState(idle);
-            }
+            if (cause === 'released') callbacks.currentState(idle);
             const clock = Date.now;
             try {
-                if (cause === 'stale') Date.now = () => clock() + 2001;
+                if (cause === 'stale') {
+                    Date.now = () => clock() + 2001;
+                    callbacks.currentState(mosaic); // only the secondary is stale
+                }
                 callbacks.StatusFunctionsIndicators(8);
                 assert.strictEqual(commands.pop(), '0', cause);
             } finally { Date.now = clock; }
@@ -517,7 +528,7 @@ async function pendingReaderTest() {
         const cancelled = await start();
         assert(!calls.includes('changeState'), 'must wait for XView3D setup');
         turn(0);
-        cancelled.sample(active(3));
+        cancelled.sample(mosaic);
         cancelled.resolve(available());
         await wait(5);
         assert.strictEqual(closed, 1);
@@ -553,13 +564,13 @@ async function pendingReaderTest() {
         resumed.sample(idle);
         resumed.resolve(available());
         await wait(5);
-        assert.strictEqual(writes.pop(), 'PL');
+        assert.strictEqual(writes.pop(), 'PLF');
         assert(!calls.includes('changeState'));
         reply('P');
         await wait(5);
         assert.strictEqual(calls[calls.length - 1], 'changeState');
-        events.currentState(active(3));
-        assert.strictEqual(writes.pop(), 'CL');
+        await confirmView(events);
+        assert.strictEqual(writes.pop(), 'CLFL');
         reply('B');
         assert.strictEqual(calls[calls.length - 1], 'changeState');
         events.StatusFunctionsIndicators(7);
@@ -579,17 +590,16 @@ async function pendingReaderTest() {
         next.sample(idle);
         next.resolve(available());
         await wait(5);
-        assert.strictEqual(writes.pop(), 'PL');
+        assert.strictEqual(writes.pop(), 'PLF');
         reply('P');
-        await wait(5);
-        events.currentState(active(3));
-        assert.strictEqual(writes.pop(), 'CL');
+        await confirmView(events);
+        assert.strictEqual(writes.pop(), 'CLFL');
         reply('V');
         turn(7);
         assert.strictEqual(session.snapshot().status, 'Live video');
         config.screen = 'centre';
         change('screen');
-        assert.strictEqual(writes.pop(), 'HL');
+        assert.strictEqual(writes.pop(), 'HLFL');
         turn(0);
         assert.strictEqual(writes.pop(), '0', 'new display has not shown a frame yet');
         assert.notStrictEqual(session.snapshot().status, 'Closing soon');
@@ -607,11 +617,12 @@ function frameTest() {
         assert.deepStrictEqual(centreLayout(area, true, size), { x: 132, y: 106, w, h, radius: h / 12 });
         assert.deepStrictEqual(centreLayout(area, false, size), { x: 371 + (1503 - w), y: 106, w, h, radius: h / 12 });
     }
-    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('left', 'topLeft', size)), ['HL1', 'HL2', 'HL3']);
-    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('right', 'topRight', size)), ['HR1', 'HR2', 'HR3']);
-    assert.strictEqual(displayCommand('left', 'topLeft'), 'HL');
+    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('left', 'topLeft', size)), ['HL1FL', 'HL2FL', 'HL3FL']);
+    assert.deepStrictEqual(['small', 'medium', 'large'].map(size => displayCommand('right', 'topRight', size)), ['HR1FR', 'HR2FR', 'HR3FR']);
+    assert.strictEqual(displayCommand('left', 'topLeft'), 'HLFL');
     const short = centreLayout({ x: 0, y: 0, w: 1920, h: 288 }, true);
     assert.deepStrictEqual(short, { x: 24, y: 24, w: 640, h: 240, radius: 20 });
+    // The bridge still accepts the legacy wire format from installed clients.
     let now = 0;
     const sent = [], events = [];
     const route = new Route((command, file) => ({
@@ -627,7 +638,7 @@ function frameTest() {
     receive(socket, route, centre);
     data(Buffer.from('SC'));
     assert(!route.ready);
-    data(Buffer.from('04'));
+    data(Buffer.from('05'));
     assert(route.ready);
     const ctl = new EventEmitter();
     let controlTimeouts = 0;
@@ -658,7 +669,7 @@ function frameTest() {
     data(msg.slice(2)); // completed after the previous 120 ms guard
     data(msg);            // entire old frame delivered late
     assert.strictEqual(sent.length, 1);
-    assert.strictEqual(right.length, 12);
+    assert.strictEqual(right.length, 16);
     assert.strictEqual(right.readUInt32LE(4), process.pid);
     const file = centre.file;
     assert.strictEqual(fs.statSync(file).size, 64 + 3 * SIZE);
@@ -731,7 +742,7 @@ function frameTest() {
     const feed = new EventEmitter();
     feed.write = b => events.push(b);
     receive(feed, route, centre);
-    feed.emit('data', Buffer.from('SC04'));
+    feed.emit('data', Buffer.from('SC05'));
     route.select('HL', 'R2');
     const old = centre.file;
     const update = events.pop();
@@ -774,8 +785,8 @@ async function languageTest() {
         },
     }, { async refreshLanguage() { changes.push(i18n.getLanguage()); } }, { info() {}, warn: assert.fail });
     assert.strictEqual(i18n.t('Turn View Assist'), '转向辅助');
-    assert.strictEqual(i18n.t('Cluster video busy'), '仪表视频通道已占满');
-    assert.strictEqual(i18n.t('Cluster display unavailable'), '仪表显示不可用');
+    assert.strictEqual(i18n.t('Cluster video busy'), '仪表盘正忙');
+    assert.strictEqual(i18n.t('Cluster display unavailable'), '仪表盘无法显示影像');
     assert.strictEqual(i18n.t('2 changes kept'), '2 项更改已保存');
     notify('DEUTSCH');
     notify('UNKNOWN');
@@ -837,6 +848,8 @@ function packaging() {
     assert.strictEqual(defaults.centreSize, 'large');
     assert.strictEqual(defaults.hideDelay, 2);
     assert.strictEqual(defaults.blindSpot, false);
+    assert(!('fusion' in defaults));
+    assert(!('cameraView' in defaults));
     assert.strictEqual(spec.requires[tool.id], tool.version);
     assert.strictEqual(repo.tools[0].id, tool.id);
     assert.deepStrictEqual(Object.keys(tool.requires).sort(), ['cluster-render', 'idrive7-renderd']);
@@ -861,7 +874,7 @@ function packaging() {
     assert.deepStrictEqual(tool.files.map(f => f.path).filter(f => f.endsWith('.js')).sort(),
         ['bridge.js', 'frames.js', 'mgu_render_client.js', 'screens.js']);
     assert(/^SupplementaryGroups=.*\btm_oap_app\b/m.test(unit));
-    assert(elf.includes(Buffer.from('SC04')), 'package needs the matching decoder');
+    assert(elf.includes(Buffer.from('SC05')), 'package needs the matching decoder');
     for (const entry of tool.files.concat(tool.units)) assert(fs.existsSync(path.join(repo.tools[0].path, entry.path || entry.name)));
     const pkg = require(path.join(appRoot, '../package.json'));
     assert.strictEqual(pkg.author, 'ailbs');
@@ -903,9 +916,11 @@ function packaging() {
     await require('./enable-cycle')(appRoot);
     await require('./driving')(appRoot);
     await require('./video-session')(appRoot);
+    await require('./fusion')(appRoot);
     await delayTest();
     require('./centre')();
     frameTest();
+    require('./fusion-route')();
     await require('./cluster')();
     await screenTest();
     await languageTest();

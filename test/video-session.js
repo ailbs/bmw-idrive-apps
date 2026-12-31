@@ -3,6 +3,7 @@ const assert = require('assert');
 const path = require('path');
 const EventEmitter = require('events');
 const { Route } = require('../tools/turn-view-assist-service/bridge');
+const { active, idle, mosaic } = require('./camera-fixture');
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -15,10 +16,14 @@ async function drive(background, screen, scenario) {
     const start = now;
     const config = { enabled: true, screen, centreCorner: 'topLeft',
         centreSize: ['largeWindow', 'switchSize', 'cornerSize'].includes(scenario) ? 'large' : undefined, hideDelay: 2, sides: 'both' };
-    const expectedCentre = () => 'H' + (config.centreCorner === 'topLeft' ? 'L' : 'R') +
-        ({ small: '1', medium: '2', large: '3' }[config.centreSize] || '');
+    const expectedCentre = (side = 'L') => 'H' + (config.centreCorner === 'topLeft' ? 'L' : 'R') +
+        ({ small: '1', medium: '2', large: '3' }[config.centreSize] || '') + 'F' + side;
     const events = {}, calls = [], warnings = [], logs = [];
-    const idle = { application: 'OFF' };
+    let primary = idle, pendingState;
+    function report(state) {
+        primary = state;
+        events.currentState(state);
+    }
     const route = new Route(() => ({
         frame() { this.visible = !full; this.problem = full ? 'full' : null; },
         close() {},
@@ -27,7 +32,7 @@ async function drive(background, screen, scenario) {
     connect();
     const link = {
         prepare(side) {
-            this.send(side === 'left' ? 'PL' : 'PR');
+            this.send(side === 'left' ? 'PLF' : 'PRF');
             return route.armed;
         },
         command: '0', status: 'ready',
@@ -58,7 +63,7 @@ async function drive(background, screen, scenario) {
             async call(proxy, method, args, timeout, whenIdle, valid) {
                 if (retryCase && method === 'changeState') {
                     await Promise.resolve(); // Dispatch on the next native queue turn.
-                    assert.strictEqual(args.desiredState.perspective, 3);
+                    assert.deepStrictEqual(args.desiredState, mosaic);
                     if (++attempts === 2 && scenario.startsWith('retryQueued')) {
                         await new Promise(resolve => { dispatch = resolve; });
                     }
@@ -68,14 +73,20 @@ async function drive(background, screen, scenario) {
                         await new Promise(resolve => { dispatch = resolve; });
                     }
                     if (attempts === 2 && scenario === 'retrySuccess')
-                        setImmediate(() => events.currentState(args.desiredState));
+                        pendingState = args.desiredState;
                     return;
                 }
                 calls.push(method);
                 if (method === 'clientAttach') return 42;
                 assert.strictEqual(args.cookie, 42);
-                const state = method === 'clientDetach' ? idle : args.desiredState;
-                setImmediate(() => events.currentState(state));
+                if (method === 'clientDetach') {
+                    pendingState = null;
+                    setImmediate(() => report(idle));
+                } else if (scenario === 'sameClock') {
+                    await Promise.resolve();
+                    assert(valid());
+                    report(mosaic); // inside changeState, before the reply
+                } else pendingState = args.desiredState;
             },
         },
     }, link);
@@ -83,10 +94,18 @@ async function drive(background, screen, scenario) {
     const turn = events.StatusFunctionsIndicators;
     async function step(frames = false) {
         now += 200;
+        // A new state sample arrives after the response, on a later clock tick.
+        if (pendingState) {
+            report(pendingState);
+            pendingState = null;
+        }
         route.expire();
         if (frames) route.frame(route.request, null);
         tick();
-        if ((now - start) % 1000 === 0) events.CurrentState(idle);
+        if ((now - start) % 1000 === 0) {
+            events.CurrentState(idle);
+            if (primary.application === 'DR_ACTIVE') report(primary);
+        }
         await flush();
     }
     async function advance(count, frames) {
@@ -95,15 +114,26 @@ async function drive(background, screen, scenario) {
     try {
         Date.now = () => now;
         gear('_1');
-        events.currentState(idle);
+        report(idle);
         await flush();
         turn(scenario === 'dualField' ? { controlIndicateDirection: '1' } : 7);
         assert.strictEqual(session.snapshot().turn, 'left');
         await flush();
+        if (scenario === 'sameClock') {
+            assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+            assert.strictEqual(route.command, 'PLF', 'the pre-reply sample must not authorize a frame');
+            events.CurrentState(mosaic);
+            assert.strictEqual(route.command, 'PLF', 'secondary activity cannot renew an old primary sample');
+            report(mosaic);
+            assert.strictEqual(route.command, screen === 'cluster' ? 'CLFL' : expectedCentre());
+            assert.strictEqual(now, start);
+            assert(logs.includes('Camera left changeState returned, attempt=1 perspective=7'));
+            return;
+        }
         if (scenario.startsWith('prepare')) {
             await advance(3, true);
             const previous = route.request;
-            assert.strictEqual(route.command, 'PL');
+            assert.strictEqual(route.command, 'PLF');
             assert.strictEqual(route.screen, null);
             assert.deepStrictEqual(calls, ['clientAttach']);
             if (['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart'].includes(scenario)) {
@@ -111,7 +141,7 @@ async function drive(background, screen, scenario) {
                     await advance(12);
                     assert.strictEqual(warnings.filter(s => s.includes('preparation timeout')).length, 1);
                 }
-                if (scenario === 'prepareParkingRestart') events.currentState({ application: 'RFK' });
+                if (scenario === 'prepareParkingRestart') report({ application: 'RFK' });
                 for (let i = 0; i < 2; ++i) {
                     route.disconnect();
                     await advance(3);
@@ -126,7 +156,7 @@ async function drive(background, screen, scenario) {
                 if (!opposite) turn(0);
                 turn(opposite ? 8 : 7);
                 await advance(3);
-                assert.strictEqual(route.command, opposite ? 'PR' : 'PL');
+                assert.strictEqual(route.command, opposite ? 'PRF' : 'PLF');
                 route.prepared(route.request);
                 await advance(4, true);
                 assert.strictEqual(session.snapshot().status, 'Live video');
@@ -139,17 +169,17 @@ async function drive(background, screen, scenario) {
             } else if (scenario === 'prepareOpposite') {
                 turn(8);
                 await advance(2, true);
-                assert.strictEqual(route.command, 'PR');
+                assert.strictEqual(route.command, 'PRF');
                 route.prepared(previous);
                 await step(true);
                 assert(!calls.includes('changeState'));
                 route.prepared(route.request);
                 await advance(4, true);
-                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CRFR' : expectedCentre('R'));
                 assert.strictEqual(session.snapshot().status, 'Live video');
                 return;
             } else if (scenario === 'prepareReverse') gear('R');
-            else if (scenario === 'prepareParking') events.currentState({ application: 'RFK' });
+            else if (scenario === 'prepareParking') report({ application: 'RFK' });
             else turn(0);
             route.prepared(previous);
             await advance(4, true);
@@ -166,12 +196,12 @@ async function drive(background, screen, scenario) {
             assert.deepStrictEqual(calls, original);
             if (scenario === 'retryConflict') {
                 // The first call is in flight when the two providers disagree.
-                events.currentState({ application: 'DR_ACTIVE', perspective: 3 });
-                events.CurrentState({ application: 'DR_ACTIVE', perspective: 4 });
+                report(mosaic);
+                events.CurrentState(active(4));
                 dispatch();
                 await flush();
                 await advance(6);
-                events.currentState(idle);
+                report(idle);
                 events.CurrentState(idle);
                 turn(7);
                 await advance(6, true);
@@ -180,17 +210,17 @@ async function drive(background, screen, scenario) {
                 return;
             }
             if (scenario === 'retryZero') {
-                events.currentState({ application: 'DR_ACTIVE', perspective: 0 });
+                report(active(0));
                 await advance(20);
                 assert.deepStrictEqual(calls, original.concat('clientDetach'));
                 assert(logs.some(s => s.includes('icam=DR_ACTIVE/0')));
                 return;
             }
-            if (scenario !== 'retryStale') events.currentState(idle);
+            if (scenario !== 'retryStale') report(idle);
             await Promise.resolve();
             if (scenario.startsWith('retryQueued')) {
                 assert(dispatch);
-                if (scenario === 'retryQueuedMatch') events.currentState({ application: 51, perspective: 3 });
+                if (scenario === 'retryQueuedMatch') report({ application: 51, mode: 50, perspective: 9 });
                 else if (scenario === 'retryQueuedCancel') turn(0);
                 else if (scenario === 'retryQueuedHazard') turn(1);
                 else if (scenario === 'retryQueuedParking') events.CurrentState({ application: 'TOPREARVIEW' });
@@ -199,7 +229,7 @@ async function drive(background, screen, scenario) {
                 await flush();
                 await advance(4, true);
                 assert.strictEqual(calls.filter(c => c === 'changeState').length, 1);
-                assert.strictEqual(route.command, scenario === 'retryQueuedMatch' ? (screen === 'cluster' ? 'CL' : expectedCentre()) : '0');
+                assert.strictEqual(route.command, scenario === 'retryQueuedMatch' ? (screen === 'cluster' ? 'CLFL' : expectedCentre()) : '0');
                 return;
             }
             await flush();
@@ -222,7 +252,7 @@ async function drive(background, screen, scenario) {
             return;
         }
         await step();
-        assert.strictEqual(route.command, screen === 'cluster' ? 'CL' : expectedCentre());
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CLFL' : expectedCentre());
         if (scenario === 'restart') {
             // One continuous signal. Decoder quits before producing a picture.
             for (let i = 0; i < 4; i++) {
@@ -281,7 +311,7 @@ async function drive(background, screen, scenario) {
             await advance(3);
             assert.strictEqual(route.screen, null);
             if (scenario === 'parking') {
-                events.currentState({ application: 'TOPREARVIEW' });
+                report({ application: 'TOPREARVIEW' });
                 await advance(18);
                 assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
                 assert.strictEqual(route.command, '0');
@@ -294,7 +324,7 @@ async function drive(background, screen, scenario) {
                 await advance(7);
                 await advance(3, true);
                 assert.strictEqual(session.snapshot().status, 'Live video');
-                assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
+                assert.strictEqual(route.command, screen === 'cluster' ? 'CRFR' : expectedCentre('R'));
                 assert.deepStrictEqual(warnings, []);
                 return;
             }
@@ -329,7 +359,7 @@ async function drive(background, screen, scenario) {
                 config.screen = screen === 'cluster' ? 'centre' : 'cluster';
                 change('screen');
                 await advance(7);
-                if (screen === 'cluster') assert.strictEqual(route.command, 'HL3');
+                if (screen === 'cluster') assert.strictEqual(route.command, 'HL3FL');
                 return;
             }
             if (scenario === 'cornerSize') {
@@ -337,16 +367,16 @@ async function drive(background, screen, scenario) {
                 config.centreSize = 'small';
                 change('centreSize');
                 await step(true);
-                assert.strictEqual(route.command, 'HL3');
+                assert.strictEqual(route.command, 'HL3FL');
                 config.centreCorner = 'topRight';
                 change('centreCorner');
                 await step(true);
-                assert.strictEqual(route.command, 'HR3');
+                assert.strictEqual(route.command, 'HR3FL');
                 return;
             }
             if (scenario === 'reverse') {
                 gear('R');
-                events.currentState({ application: 'RFK' });
+                report({ application: 'RFK' });
                 await advance(20);
                 assert.strictEqual(route.command, '0');
                 assert.deepStrictEqual(warnings, []);
@@ -367,7 +397,7 @@ async function drive(background, screen, scenario) {
         turn(8);
         await advance(4, true);
         assert.strictEqual(session.snapshot().status, 'Live video');
-        assert.strictEqual(route.command, screen === 'cluster' ? 'CR' : expectedCentre());
+        assert.strictEqual(route.command, screen === 'cluster' ? 'CRFR' : expectedCentre('R'));
     } finally {
         global.setInterval = interval;
         Date.now = clock;
@@ -380,7 +410,7 @@ module.exports = async function videoSession(root) {
     const failures = [];
     const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
             'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
-            'dualField', 'largeWindow', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'switchSize', 'cornerSize', 'parking', 'opposite',
+            'sameClock', 'dualField', 'largeWindow', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'switchSize', 'cornerSize', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',
             'retryQueuedCancel', 'retryQueuedHazard', 'retryQueuedParking', 'retryZero', 'retryConflict'];
     for (const screen of ['cluster', 'centre']) {

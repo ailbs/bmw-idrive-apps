@@ -1,9 +1,9 @@
 {
   "id": "turn-view-assist-service",
   "kind": "tool",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "title": "Turn View Assist Video Service",
-  "description": "Routes the side camera to the cluster or centre display.",
+  "description": "Shows the area beside and behind the car in one view on the instrument cluster or centre screen.",
   "mguHmi": ["ID7"],
   "optional": true,
   "uninstallable": true,

@@ -21,7 +21,7 @@ public:
 
     ~Receiver();
     bool start(const char *bus, const char *device);
-    void select(int32_t id);
+    void select(int32_t id, int32_t fusion);
     int readyFd() const { return ready_[0]; }
     bool take(Picture &out);
 
@@ -30,7 +30,10 @@ private:
     void post(int32_t id, int64_t arrived, std::vector<uint8_t> *pixels);
 
     woc::PacketQueue queue_{1024, 2u << 20};
-    std::atomic<int32_t> wanted_{0}, capture_{0};
+    // One atomic selection so a new ID can never use the previous camera.
+    struct Selection { int32_t id, fusion; };
+    std::atomic<Selection> wanted_{{0, 0}};
+    std::atomic<int32_t> capture_{0};
     woc::AvbSource avb_;
     std::thread worker_;
     int ready_[2] = {-1, -1};

@@ -7,7 +7,7 @@
 namespace display {
 constexpr int64_t StallMs = 350;
 
-// SC04. Request IDs occupy the low 27 bits. Negative words acknowledge
+// SC05. Request IDs occupy the low 27 bits. Negative words acknowledge
 // preparation. Positive replies describe a frame or a renderer event.
 constexpr int32_t Event = 0x08000000;
 constexpr int32_t Centre = 0x40000000;
@@ -25,15 +25,17 @@ struct Command {
     char side;
     char level;
     uint16_t phase_ms;
+    int32_t fusion = 0; // 0 = side only, 'L'/'R' = that side fused with rear.
 
     bool valid() const {
         if (id <= -Event || id >= Event) return false;
+        if (fusion && (!id || (fusion != 'L' && fusion != 'R') || (side && side != fusion))) return false;
         if (id <= 0) return !bridge && !side && !level && !phase_ms;
         if (!side) return !level && !phase_ms;
         return (side == 'L' || side == 'R') && level >= '1' && level <= '4' && phase_ms < video::FlashMs;
     }
 };
-static_assert(sizeof(Command) == 12, "SC04 command layout");
+static_assert(sizeof(Command) == 16, "SC05 command layout");
 
 class Lease {
 public:

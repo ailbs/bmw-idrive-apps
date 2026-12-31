@@ -248,6 +248,7 @@ struct Decoder::State {
     RectRestarts rects;
 
     NalReader nal;
+    const UnitSink *unit_sink = nullptr;
     const SpsSink *sps_sink = nullptr;
     std::string error;               /* first hard error of the current call */
     bool reorder = false;            /* the stream has B slices: output in display order */
@@ -482,6 +483,8 @@ void Decoder::State::access_unit(const AccessUnit &au, const FrameSink &cb)
         mfxBitstream bs;
         wrap(&bs, au);
         bs.TimeStamp = ++given;
+        if (*unit_sink)
+            (*unit_sink)(given, au.data, au.size);
         Result r = decode(&bs, cb);
         if (r == Ok) {
             failed = 0;
@@ -861,7 +864,8 @@ bool Decoder::State::run_vpp(mfxFrameSurface1 *in, const FrameSink &cb)
     have_last = true;
     /* The decode task finished before the VPP task that read its surface,
      * so its flags are set. */
-    VideoFrame f = {w, h, in->Data.Corrupted, same, same ? nullptr : &pixels, held(in), part};
+    VideoFrame f = {w, h, in->Data.Corrupted, same, same ? nullptr : &pixels, held(in), part,
+                    held(&out), in->Info.CropW, in->Info.CropH};
     cb(f);
     return true;
 }
@@ -986,6 +990,7 @@ bool Decoder::init(const char *dev, uint32_t out_w, uint32_t out_h, unsigned lev
     s->crop = crop;
     s->part_wanted = part_;
     s->sps_sink = &sps_sink_;
+    s->unit_sink = &unit_sink_;
 
     s->fd = open(dev, O_RDWR | O_CLOEXEC);
     if (s->fd < 0) {
