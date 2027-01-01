@@ -20,7 +20,9 @@ module.exports = function driveCamera(root, call, send, log) {
             current.start({}, {}, now);
         }
         if (current) {
-            current.update(camera, { state, checked: true, sequence: ++samples.sequence, activeAt: now }, target, now);
+            current.update(camera, {
+                state, checked: true, idleChecked: mode(state) === 'idle', sequence: ++samples.sequence, activeAt: now,
+            }, target, now);
         }
         if (!current || !current.running) camera.maintain(null, !current && mode(state) === 'idle', now);
         return current;

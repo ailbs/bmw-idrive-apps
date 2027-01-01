@@ -25,7 +25,7 @@ bool valid_stap(const uint8_t *p, size_t n)
 
 }  // namespace
 
-bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
+bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink, bool discard_late)
 {
     /* RFC 3550 5.1: V(2) P X CC(4) | M PT(7) | seq(16) | ts(32) | SSRC(32),
      * then CC CSRCs, an optional extension (16-bit profile, 16-bit length in
@@ -55,7 +55,11 @@ bool RtpH264::push(const uint8_t *pkt, size_t len, const Sink &sink)
     stats_.packets++;
     stats_.bytes += len;
 
-    if (have_seq_ && seq == seq_ && ts == ts_) {
+    // A delayed repeat must not tear down an in-progress FU or move the
+    // sequence back. Modular comparisons also cover repeats across wrap.
+    // A forward clock with a sequence jump is still a discontinuity.
+    if (have_seq_ && ((seq == seq_ && ts == ts_) ||
+        (discard_late && uint16_t(seq_ - seq) < 0x8000u && ts_ - ts < 0x80000000u))) {
         stats_.duplicates++;
         return true;
     }

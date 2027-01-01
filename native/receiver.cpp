@@ -121,7 +121,7 @@ void Receiver::decode(const char *device, std::string &error) {
 
     stream.onUnit([&](uint32_t serial, const uint8_t *unit, size_t size) {
         origins.submit(serial, stream.timestamp(), stream.arrived(), unit, size);
-        if (fusionView) fusionView->submitted(origins.at(0));
+        if (fusionView) fusionView->submitted(origins.at(0), stream.ssrc());
     });
 
     Clock::Packet packet;

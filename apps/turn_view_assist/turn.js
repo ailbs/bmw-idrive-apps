@@ -32,11 +32,11 @@ class Turn {
     }
     start(samples, icam, now, refresh) {
         this.icam = icam;
+        this.deadline = now + STAGE_MS;
         if (isParkingView(samples.primary)) {
             if (!icam.refresh || now - samples.at < MAX_AGE_MS) return this.block('parking');
             // No video socket, secondary reader or heartbeat during this one read.
             this.phase = 'verifying';
-            this.deadline = now + STAGE_MS;
             this.timer = setTimeout(() => this.onReadError(refresh), STAGE_MS);
         }
         if (icam.refresh) {
@@ -62,6 +62,7 @@ class Turn {
         clearTimeout(this.timer);
         if (now >= this.deadline || mode(value) !== 'idle') return this.block('parking');
         this.phase = 'checking';
+        this.deadline = now + STAGE_MS;
     }
     poll(now) {
         if (this.icam.refresh && now >= this.nextRead) {
@@ -85,10 +86,15 @@ class Turn {
         if (displayChanged) this.size = size;
         this.target = target;
     }
+    arm() {
+        this.capturing = true;
+        return this.link.prepare(this.side);
+    }
     withdraw() {
         clearTimeout(this.timer);
-        if (this.phase === 'preparing' || this.phase === 'requesting' || this.output !== '0') {
+        if (this.capturing) {
             this.link.send('0');
+            this.capturing = false;
             this.output = '0';
         }
     }
@@ -117,28 +123,51 @@ class Turn {
         if (this.phase === 'blocked') return;
         if (sample.parking) return this.block('parking');
         if (camera.failed(this)) return this.block();
+        const checking = this.phase === 'checking' || this.phase === 'connecting';
+        if (checking && now >= this.deadline) {
+            const stage = this.phase === 'checking' ? 'Camera check' : 'Video startup';
+            this.log.warn(stage + ' timeout ' + this.side);
+            return this.block();
+        }
 
         const ready = this.link.status !== 'offline' && this.link.status !== 'waiting';
         if (!ready && (this.phase === 'preparing' || this.phase === 'requesting')) {
             this.log.warn('Video preparation interrupted ' + this.side + ' service=' + this.link.status);
             return this.block();
         }
+        if (this.phase === 'resuming' && (sample.disconnected || !ready || now >= this.deadline)) return this.block();
         if (sample.disconnected || (!ready && this.output !== '0')) {
-            // A reconnect may recover the same view but cannot renew its deadline.
+            // A reconnect cannot renew the original display or check deadline.
+            if (!checking) {
+                this.phase = 'checking';
+                this.deadline = now + STAGE_MS;
+            }
             this.withdraw();
-            this.phase = 'checking';
             camera.maintain(this, false, now);
             return;
         }
-        if (this.phase === 'checking' || this.phase === 'preparing') {
-            return this.prepare(camera, mode(sample.state) === 'idle', ready, !this.waiting && sample.checked, now);
-        }
+        if (checking || this.phase === 'preparing') return this.prepare(camera, sample, ready, now);
         // A retry is part of the original grant. Conflicting views, lost
         // ownership or an unexpected application terminate that grant.
         if (!camera.owns(this)) return this.block();
-        const grant = grantFor(sample, camera.accepted, now);
+        const grant = grantFor(sample, camera.accepted);
         if (this.phase === 'requesting') return this.confirm(camera, sample, grant, target, now);
+        // A late secondary poll must hide the picture immediately. Keep only
+        // the confirmed ICAM client for one poll, never request a view again.
+        if (grant === 'awaitingSecondary') {
+            if (this.phase === 'resuming') return;
+            if (this.phase === 'holding') return this.block();
+            this.withdraw();
+            this.phase = 'resuming';
+            this.deadline = now + POLL_MS;
+            return;
+        }
         if (grant !== 'confirmed') return this.block();
+        if (this.phase === 'resuming') {
+            // Withdrawal invalidated the old capture, including its frame IDs.
+            if (!this.arm()) return;
+            this.phase = 'showing';
+        }
         this.show(target, now, this.size);
     }
     confirm(camera, sample, grant, target, now) {
@@ -147,10 +176,9 @@ class Turn {
             this.log.warn('Camera confirmation timeout ' + this.side + ' after ' + STAGE_MS + ' ms');
             return this.block();
         }
-        const canRetry = grant === 'idle' && sample.checked;
+        const canRetry = sample.idleChecked;
         const accepted = camera.accepted;
-        const fresh = accepted && sample.sampledAt > accepted.at &&
-            now - sample.sampledAt < MAX_AGE_MS;
+        const fresh = accepted && sample.sampledAt > accepted.at;
         if (!camera.maintain(this, true, now, canRetry, fresh)) return;
         if (grant === 'confirmed') {
             this.log.info('Video display authorized ' + this.side + ' elapsed_ms=' + (now - this.started));
@@ -166,29 +194,36 @@ class Turn {
             camera.select(this, true);
         }
     }
-    prepare(camera, idle, ready, checked, now) {
+    prepare(camera, sample, ready, now) {
+        const idle = mode(sample.state) === 'idle';
         if (this.phase === 'preparing') {
             if (now >= this.deadline) {
                 this.log.warn('Video preparation timeout ' + this.side + ' after ' + STAGE_MS + ' ms');
                 return this.block();
             }
             if (!idle) return this.block();
-            if (!checked) {
-                this.withdraw();
-                this.phase = 'checking';
-            }
         }
         // Camera ownership is granted by the active turn and can be acquired
         // while the already-warm video service finishes its handshake.
         // Publishing still waits for both service readiness and camera state.
-        if (!camera.maintain(this, idle, now) || !ready || !checked) return;
-        if (this.phase === 'checking') {
+        const attached = camera.maintain(this, idle, now);
+        if (this.waiting || !sample.checked) return;
+        // A socket reconnect or a previous client's release can first retry
+        // at the check deadline. Allow one more stage after a timely sample,
+        // without authorizing a view or extending a display deadline.
+        if (this.phase === 'checking' && ((!ready && sample.idleChecked) ||
+            (camera.retiring && (sample.idleChecked || sample.activeAt !== null)))) {
+            this.phase = 'connecting';
+            this.deadline += STAGE_MS;
+        }
+        if (!attached || !ready || !sample.idleChecked) return;
+        if (this.phase !== 'preparing') {
             this.phase = 'preparing';
             this.started = now;
             this.deadline = now + STAGE_MS;
             this.log.info('Video preparation started ' + this.side);
         }
-        if (!this.link.prepare(this.side)) return;
+        if (!this.arm()) return;
         this.log.info('Video receiver ready ' + this.side + ' elapsed_ms=' + (now - this.started));
         this.phase = 'requesting';
         this.deadline = now + STAGE_MS;

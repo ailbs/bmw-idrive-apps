@@ -4,6 +4,7 @@
 #include "decoder_msdk.h"
 #include "mosaic_tag.h"
 #include "side_rear.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <vector>
@@ -63,13 +64,20 @@ public:
     explicit Pair(bool left) : pixels(video::FrameBytes), projection_(left), spare_(video::FrameBytes) {}
     std::vector<uint8_t> pixels;
 
-    void reset() {
-        published_ = {};
+    // A decode sequence restarts on gaps and source changes. Keep each
+    // sender's last output until this request ends, including A -> B -> A.
+    // Slots without a published pair can be reused by the next sender.
+    void restart(uint32_t ssrc) {
         discard();
+        for (current_ = 0; current_ < sources_.size(); ++current_) {
+            auto &source = sources_[current_];
+            if (source.ssrc == ssrc || !source.published.serial) {
+                source.ssrc = ssrc;
+                break;
+            }
+        }
     }
 
-    // Bad metadata or a gap breaks continuity, but only a new decoder
-    // sequence can restart the source clock.
     void discard() {
         previous_ = {};
         projection_.reset();
@@ -77,23 +85,30 @@ public:
 
     // Every input must advance past the newest picture already shown.
     // Unsigned half-range ordering permits a normal 32-bit RTP wrap.
-    int64_t push(Frame frame, std::vector<uint8_t> &atlas) {
-        const uint32_t advance = frame.ticks - published_.ticks;
-        if (!mosaicView(frame.tag) || (published_.serial && (!advance || advance >= 0x80000000u))) {
+    int64_t push(Frame frame, std::vector<uint8_t> &atlas, int64_t oldest) {
+        // Never evict a known clock to admit an untracked source.
+        if (current_ == sources_.size()) return 0;
+        auto &published = sources_[current_].published;
+        const uint32_t advance = frame.ticks - published.ticks;
+        if (frame.arrived < oldest || !mosaicView(frame.tag) ||
+            (published.serial && (!advance || advance >= 0x80000000u))) {
             discard();
             return 0;
         }
-        if (previous_.tag && previous_.tag != frame.tag && frame.adjacentTo(previous_)) {
+        // The spare picture may have expired while the second was decoded.
+        // If so, retain the newer picture for the next pair.
+        if (previous_.tag && previous_.arrived >= oldest &&
+            previous_.tag != frame.tag && frame.adjacentTo(previous_)) {
             const auto started = previous_.arrived;
             const bool rearFirst = previous_.tag == 9;
             previous_ = {};
-            published_ = frame;
+            published = frame;
             pixels.resize(video::FrameBytes);
             projection_.render(rearFirst ? spare_.data() : atlas.data(),
                                rearFirst ? atlas.data() : spare_.data(), pixels.data());
             return started;
         }
-        if (previous_.tag || (published_.serial && !frame.adjacentTo(published_))) discard();
+        if (previous_.tag || (published.serial && !frame.adjacentTo(published))) discard();
         previous_ = frame;
         spare_.swap(atlas);
         return 0;
@@ -101,7 +116,13 @@ public:
 
 private:
     Projection projection_;
-    Frame previous_, published_;
+    struct Source {
+        uint32_t ssrc = 0;
+        Frame published;
+    };
+    std::array<Source, 8> sources_{};
+    size_t current_ = 0;
+    Frame previous_;
     std::vector<uint8_t> spare_;
 };
 
@@ -115,8 +136,8 @@ public:
         std::fprintf(stderr, "Fusion request=%d rear=%u sides=%u unknown=%u unmatched=%u layout=%u pairs=%u\n",
                      request_, rear_, sides_, unknown_, unmatched_, layout_, pairs_);
     }
-    void submitted(Frame frame) {
-        if (frame.serial == 1) pair_.reset();
+    void submitted(Frame frame, uint32_t ssrc) {
+        if (frame.serial == 1) pair_.restart(ssrc);
         if (frame.tag == 9) ++rear_;
         else if (frame.tag == 10) ++sides_;
         else ++unknown_;
@@ -128,8 +149,8 @@ public:
             ++layout_;
         } else if (!frame.serial || f.output_held != f.held) {
             ++unmatched_;
-        } else if (frame.arrived >= after && now - frame.arrived <= 120000) {
-            const auto older = pair_.push(frame, *f.atlas);
+        } else {
+            const auto older = pair_.push(frame, *f.atlas, std::max(after, now - 120000));
             if (older && !pairs_++)
                 std::fprintf(stderr, "First fusion request=%d gap_us=%lld elapsed_ms=%lld\n",
                              request_, (long long)(frame.arrived - older), (long long)((now - started_) / 1000));

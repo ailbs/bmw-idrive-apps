@@ -76,7 +76,13 @@ For both directions, the app requests **perspective 7**. We still need to check 
 | `Video display authorized` | The app has confirmed that the head unit allows it to show video. |
 | `Live video` | The app received a display confirmation. Check the direction and coverage against the landmarks. |
 
-The app allows up to three seconds each to prepare the video, confirm camera access and display the first picture. It releases the camera if any step times out or the video cuts out for three seconds. The QR codes contain only the app log. To check whether the side and rear images were paired, see the [decoder log guide](../development.md#on-a-bench-or-with-the-vehicle-in-park).
+The app checks the camera as soon as you signal and waits up to three seconds for a reply. If the camera responds but the video service is still starting or the previous turn is still releasing the camera, the app allows time for a retry. In that case the initial check can take up to six seconds. It continues as soon as everything is ready.
+
+The app then allows up to three seconds each to prepare the video, confirm camera access and show the first picture. If a step times out or the video cuts out for three seconds, it releases the camera.
+
+If only the secondary camera status is late, the picture disappears. While the indicator is still on and the primary camera grant is valid, the app allows one second for the status and video receiver to recover. Factory parking views always take priority.
+
+The QR codes contain only the app log. To check whether the side and rear images were paired, see the [decoder log guide](../development.md#on-a-bench-or-with-the-vehicle-in-park).
 
 </details>
 

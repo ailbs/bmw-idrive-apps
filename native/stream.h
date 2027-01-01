@@ -15,6 +15,10 @@ public:
 
     void onUnit(woc::Decoder::UnitSink sink) { decoder_.on_unit(std::move(sink)); }
     uint32_t timestamp() const { return rtp_.timestamp(); }
+    uint32_t ssrc() const {
+        return uint32_t(source_[0]) << 24 | uint32_t(source_[1]) << 16 |
+               uint32_t(source_[2]) << 8 | source_[3];
+    }
     int64_t arrived() const { return arrived_; }
 
     bool select(int request, std::string *error, bool strict = false) {
@@ -86,7 +90,7 @@ public:
         };
         const auto gaps = rtp_.stats().gaps;
         const auto duplicates = rtp_.stats().duplicates;
-        const bool parsed = rtp_.push(data.data(), data.size(), sink);
+        const bool parsed = rtp_.push(data.data(), data.size(), sink, strict_);
         // A repeated marker cannot be the start of the next picture.
         if (strict_ && rtp_.stats().duplicates != duplicates) arrived_ = previousArrival;
         // on_gap suppressed every callback, including a possible new SPS.

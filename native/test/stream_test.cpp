@@ -21,19 +21,27 @@ static void strict_stream() {
         arrival = stream.arrived();
         timestamp = stream.timestamp();
     });
-    uint8_t seq = 0, tick = 1, source = 1;
+    // Make the first fragment after the key picture and its dependent
+    // picture cross both RTP counters.
+    uint16_t seq = 65518;
+    uint32_t tick = 0xfffffffdu;
+    uint8_t source = 1;
     int64_t now = 10000;
     auto send = [&](Bytes payload, bool marker = false, bool repeat = false) {
         woc::PacketQueue::Packet packet;
         packet.source = 6;
         packet.arrived_us = now++;
-        packet.data = {0x80, uint8_t(marker ? 0xe0 : 0x60), 0, ++seq, 0,0,0,tick, 0,0,0,source};
+        ++seq;
+        packet.data = {0x80, uint8_t(marker ? 0xe0 : 0x60), uint8_t(seq >> 8), uint8_t(seq),
+                       uint8_t(tick >> 24), uint8_t(tick >> 16), uint8_t(tick >> 8), uint8_t(tick),
+                       0,0,0,source};
         packet.data.insert(packet.data.end(), payload.begin(), payload.end());
         assert(stream.push(packet, &error));
         if (repeat) {
             packet.arrived_us = now++;
             assert(stream.push(packet, &error));
         }
+        return packet;
     };
     const Bytes slice{0x41,0x98,81,0x80}, sei{0x06,1,1,0x40,0x80};
     auto key = [&] {
@@ -41,6 +49,7 @@ static void strict_stream() {
         send({0x67,'1','2','8','0','x','4','8','0'});
         send({0x68,0x50});
         send({0x65,0x88,71,0x80}, true);
+        assert(stream.ssrc() == source);
         assert(frames == Bytes{71});
         frames.clear();
         ++tick;
@@ -57,10 +66,13 @@ static void strict_stream() {
 
     // No further SPS. A duplicate marker must not reopen the decoder or
     // timestamp the next frame. A duplicate fragment must not break an FU.
-    send(slice, true, true);
+    auto old = send(slice, true, true);
     ++tick;
     const int64_t fresh = now;
     send({0x5c,0x81,0x98}, false, true);
+    assert(seq == 0 && tick == 0);
+    old.arrived_us = now++;
+    assert(stream.push(old, &error)); // seq=65535, ts=0xffffffff after 0/0
     send({0x5c,0x41,82,0x80}, true);
     assert((frames == Bytes{81,82}));
     assert(arrival == fresh && timestamp == tick);
@@ -79,6 +91,17 @@ static void strict_stream() {
     send({0x5c,0x41,82,0x80}, true);
     assert(arrival == fragment && timestamp == tick);
     assert((frames == Bytes{81,82}));
+    frames.clear();
+
+    // Repeating an earlier packet within one picture must not tear down
+    // the reference chain or split a live access unit.
+    ++tick;
+    old = send(sei);
+    send({0x09,0x10});
+    old.arrived_us = now++;
+    assert(stream.push(old, &error));
+    send(slice, true);
+    assert(frames == Bytes{81} && fake_msdk::count("session") == 1);
     frames.clear();
 
     // Neither an orphaned SEI nor a trailing SEI belongs to the next slice.

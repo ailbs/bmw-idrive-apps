@@ -61,6 +61,10 @@ async function drive(background, screen, scenario) {
                 return { available: true, shutdown() {} };
             },
             async call(proxy, method, args, timeout, whenIdle, valid) {
+                if (scenario === 'staleDispatch' && method === 'changeState') {
+                    await new Promise(resolve => { dispatch = resolve; });
+                    if (!valid()) return;
+                }
                 if (retryCase && method === 'changeState') {
                     await Promise.resolve(); // Dispatch on the next native queue turn.
                     assert.deepStrictEqual(args.desiredState, mosaic);
@@ -103,7 +107,7 @@ async function drive(background, screen, scenario) {
         if (frames) route.frame(route.request, null);
         tick();
         if ((now - start) % 1000 === 0) {
-            events.CurrentState(idle);
+            if (!scenario.startsWith('secondary')) events.CurrentState(idle);
             if (primary.application === 'DR_ACTIVE') report(primary);
         }
         await flush();
@@ -119,6 +123,18 @@ async function drive(background, screen, scenario) {
         turn(scenario === 'dualField' ? { controlIndicateDirection: '1' } : 7);
         assert.strictEqual(session.snapshot().turn, 'left');
         await flush();
+        if (scenario === 'staleDispatch') {
+            // Queueing passed on a fresh idle sample. Dispatch must check again,
+            // even with no heartbeat between the expiry and the SDK call.
+            now += 1000;
+            events.CurrentState(idle);
+            now += 1000;
+            dispatch();
+            await flush();
+            assert.deepStrictEqual(calls, ['clientAttach', 'clientDetach']);
+            assert.strictEqual(route.command, '0');
+            return;
+        }
         if (scenario === 'sameClock') {
             assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
             assert.strictEqual(route.command, 'PLF', 'the pre-reply sample must not authorize a frame');
@@ -136,6 +152,19 @@ async function drive(background, screen, scenario) {
             assert.strictEqual(route.command, 'PLF');
             assert.strictEqual(route.screen, null);
             assert.deepStrictEqual(calls, ['clientAttach']);
+            if (scenario === 'prepareStale') {
+                await advance(8); // 2200 ms. Only the secondary has newer samples.
+                route.prepared(previous);
+                tick();
+                await flush();
+                assert.deepStrictEqual(calls, ['clientAttach']);
+                report(idle);
+                await flush();
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                await advance(3, true);
+                assert.strictEqual(session.snapshot().status, 'Live video');
+                return;
+            }
             if (['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart'].includes(scenario)) {
                 if (scenario === 'prepareExpiredRestart') {
                     await advance(12);
@@ -155,6 +184,7 @@ async function drive(background, screen, scenario) {
                 const opposite = scenario === 'prepareRestart';
                 if (!opposite) turn(0);
                 turn(opposite ? 8 : 7);
+                report(idle); // The previous turn's idle sample has expired.
                 await advance(3);
                 assert.strictEqual(route.command, opposite ? 'PRF' : 'PLF');
                 route.prepared(route.request);
@@ -265,6 +295,44 @@ async function drive(background, screen, scenario) {
         } else {
             await advance(2, true);
             assert.strictEqual(session.snapshot().status, 'Live video');
+            if (scenario.startsWith('secondary')) {
+                const first = route.request;
+                await advance(7, true); // 2000 ms. ICAM still confirms the same request.
+                assert.strictEqual(now - start, 2000);
+                assert.strictEqual(route.command, '0');
+                assert.strictEqual(route.screen, null);
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                if (scenario === 'secondaryLate') {
+                    now++;
+                    events.CurrentState(mosaic);
+                    assert.notStrictEqual(route.request, first);
+                    assert.strictEqual(route.command, screen === 'cluster' ? 'CLFL' : expectedCentre());
+                    now += 150;
+                    route.frame(first, null);
+                    assert(!route.screen);
+                    await advance(2, true);
+                    assert.strictEqual(session.snapshot().status, 'Live video');
+                    assert.deepStrictEqual(calls, ['clientAttach', 'changeState']);
+                    return;
+                }
+                if (scenario === 'secondaryPreparing') {
+                    route.connect(() => {}); // Resume awaits a new receiver acknowledgement.
+                    events.CurrentState(mosaic);
+                    assert.strictEqual(route.command, 'PLF');
+                    const resume = route.request;
+                    events.CurrentState({ application: 'RFK' });
+                    route.prepared(resume);
+                }
+                if (scenario === 'secondaryTimeout') await advance(5, true);
+                if (scenario === 'secondaryParking') events.CurrentState({ application: 'RFK' });
+                if (scenario === 'secondaryRelease') report(idle);
+                events.CurrentState(mosaic);
+                turn(7);
+                await flush();
+                assert.deepStrictEqual(calls, ['clientAttach', 'changeState', 'clientDetach']);
+                assert.strictEqual(route.command, '0');
+                return;
+            }
             if (scenario === 'dualField') {
                 const id = route.request;
                 turn({ activeFunctionIndicateDirection: 9, controlIndicateDirection: 1 });
@@ -395,6 +463,7 @@ async function drive(background, screen, scenario) {
         turn(0);
         await flush();
         turn(8);
+        report(idle); // The previous turn's idle sample has expired.
         await advance(4, true);
         assert.strictEqual(session.snapshot().status, 'Live video');
         assert.strictEqual(route.command, screen === 'cluster' ? 'CRFR' : expectedCentre('R'));
@@ -409,6 +478,7 @@ module.exports = async function videoSession(root) {
     const { background } = require(path.join(root, 'session'));
     const failures = [];
     const scenarios = ['prepareRestart', 'prepareExpiredRestart', 'prepareParkingRestart',
+            'staleDispatch', 'prepareStale', 'secondaryLate', 'secondaryParking', 'secondaryPreparing', 'secondaryTimeout', 'secondaryRelease',
             'prepareTimeout', 'prepareOpposite', 'prepareReverse', 'prepareParking', 'prepareCancel',
             'sameClock', 'dualField', 'largeWindow', 'sameSideResume', 'longSignal', 'restart', 'stall', 'recover', 'reverse', 'switch', 'switchSize', 'cornerSize', 'parking', 'opposite',
             'retrySuccess', 'retryStale', 'retryTimeout', 'retryQueuedMatch', 'retryQueuedReverse',

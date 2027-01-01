@@ -60,7 +60,7 @@ public:
         uint64_t aus_marker = 0;   /* of them, ended by the marker bit */
         uint64_t gaps = 0;      /* sequence-number discontinuities */
         uint64_t lost = 0;      /* packets missing by sequence number, over all gaps */
-        uint64_t duplicates = 0; /* repeats of the last packet, no loss */
+        uint64_t duplicates = 0; /* ignored repeats and late packets */
         uint64_t dropped = 0;   /* NAL units or fragments discarded (loss, unsupported) */
         uint64_t bad = 0;       /* datagrams that are not a parseable RTP H.264 packet */
         uint64_t bytes = 0;     /* of the RTP packets parsed, with their headers */
@@ -68,8 +68,9 @@ public:
     };
 
     /* One datagram. Returns false, and drops it, if it is not an RTP v2
-     * packet with a parseable H.264 payload. */
-    bool push(const uint8_t *pkt, size_t len, const Sink &sink);
+     * packet with a parseable H.264 payload. For a single source with an
+     * ordered clock, discard_late also ignores packets behind both counters. */
+    bool push(const uint8_t *pkt, size_t len, const Sink &sink, bool discard_late = false);
 
     /* True while an access unit with at least one complete VCL slice is open
      * and no FU-A fragment is in progress. */

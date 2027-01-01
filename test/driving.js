@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
+const net = require('net');
 const EventEmitter = require('events');
 const { mosaic, idle } = require('./camera-fixture');
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -9,6 +10,14 @@ module.exports = async function driving(root) {
     const { background } = require(path.join(root, 'session'));
     const cases = {
         'cold start': {},
+        'video socket retries during turn': { service: 'retry' },
+        'decoder ready after 3.2 seconds': { service: 'slow' },
+        'video startup is bounded': { service: 'missing' },
+        'late startup rechecks camera state': { service: 'stale' },
+        'parking wins during video startup': { service: 'parking' },
+        'cancel during video startup': { service: 'cancelled' },
+        'side change waits for release retry': { retryRelease: true },
+        'no fresh camera state': { silent: true },
         'read failure while visible': { liveReadFailure: 'once' },
         'persistent read failure': { liveReadFailure: 'persistent' },
         'failed warm-up': { failures: 1 },
@@ -28,7 +37,8 @@ module.exports = async function driving(root) {
     console.log('OK: ' + Object.keys(cases).length + ' cold video, camera warm-up and parking recovery scenarios');
 };
 
-async function drive(background, { failures = 0, lateFailure, cachedParking, stillParked, readFailed, cancel, liveReadFailure }) {
+async function drive(background, { service, retryRelease, silent, failures = 0, lateFailure, cachedParking, stillParked, readFailed, cancel, liveReadFailure }) {
+    const connect = net.createConnection;
     const clock = Date.now, interval = global.setInterval, clear = global.clearInterval;
     let rejectWarmup, change, onReadError, now = clock(), opens = 0, connected = false, attempts = 0, reads = 0;
     const ticks = new Set(), events = {}, requests = [], pictures = [], released = [];
@@ -67,7 +77,10 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
                 if (attempts <= failures) throw new Error('starting up');
                 return attempts;
             }
-            if (method === 'clientDetach') released.push(args.cookie);
+            if (method === 'clientDetach') {
+                released.push(args.cookie);
+                if (retryRelease && released.length === 1) throw new Error('transient');
+            }
             if (method === 'changeState') requests.push(args.desiredState);
         },
     };
@@ -76,15 +89,40 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         for (const tick of [...ticks]) tick();
         await flush();
     }
+    async function waitWithSamples(state, steps) {
+        for (let i = 0; i < steps; ++i) {
+            if (!(i % 5)) {
+                events.currentState(state);
+                events.CurrentState(idle);
+            }
+            await step();
+        }
+    }
     let session;
     try {
         Date.now = () => now;
         global.setInterval = fn => { ticks.add(fn); return fn; };
         global.clearInterval = fn => ticks.delete(fn);
+        if (service) {
+            // Use Link's real reconnect schedule. Simulate only the bridge socket.
+            const readyAt = now + 100 + 3200; // First signal is at +100 ms.
+            net.createConnection = () => {
+                const socket = new EventEmitter();
+                const failed = ++opens === 1 && service === 'retry';
+                socket.destroy = () => {};
+                socket.write = command => {
+                    const ready = service === 'retry' || (service !== 'missing' && now >= readyAt);
+                    const reply = !ready ? 'W' : command[0] === '0' ? 'R' : command[0] === 'P' ? 'P' : 'V';
+                    Promise.resolve().then(() => socket.emit('data', Buffer.from(reply)));
+                };
+                Promise.resolve().then(() => socket.emit(failed ? 'close' : 'connect'));
+                return socket;
+            };
+        }
         session = await background({
             signals, app: new EventEmitter(), onPanic() {}, log: { info() {}, warn() {} },
             settings: { get: key => settings[key], onChange(fn) { change = fn; } },
-        }, link);
+        }, service ? undefined : link);
         const turn = events.StatusFunctionsIndicators;
         events.DataPowerTrain2({ statusGearSelectionDrive: '_1' });
         events.currentState(cachedParking ? parking : idle);
@@ -95,6 +133,53 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         assert.strictEqual(reads, 0);
         turn(7);
         await flush();
+        if (service) {
+            await waitWithSamples(idle, 15);
+            assert.strictEqual(opens, service === 'retry' ? 2 : 1);
+            if (service !== 'retry') {
+                assert.strictEqual(session.snapshot().status, 'Waiting for video service');
+                if (service === 'parking') events.currentState(parking);
+                if (service === 'cancelled') turn(0);
+                if (service === 'stale') {
+                    // The decoder starts while the primary sample has expired.
+                    now += 800;
+                    events.CurrentState(idle);
+                    await step();
+                    assert.deepStrictEqual(requests, []);
+                    events.currentState(idle);
+                    await flush();
+                } else await waitWithSamples(idle, service === 'missing' ? 15 : 1);
+            }
+            const stopped = { missing: 'Camera unavailable', parking: 'Camera in use', cancelled: 'Ready' };
+            if (stopped[service]) {
+                assert.strictEqual(session.snapshot().status, stopped[service]);
+                assert.deepStrictEqual(requests, []);
+                assert.deepStrictEqual(released, [1]);
+                assert.strictEqual(ticks.size, 0);
+                return;
+            }
+            assert.deepStrictEqual(requests, [mosaic]);
+            events.currentState(mosaic);
+            await flush();
+            assert.strictEqual(session.snapshot().status, 'Live video');
+            return;
+        }
+        if (silent) {
+            link.status = 'ready';
+            for (let i = 1; i <= 15; i++) {
+                if (i % 5 === 0) events.CurrentState(idle);
+                await step();
+            }
+            assert.strictEqual(ticks.size, 0);
+            assert.strictEqual(session.snapshot().status, 'Camera unavailable');
+            assert.deepStrictEqual(released, [1]);
+            events.currentState(idle); // A late response cannot restart this signal.
+            turn(7);
+            await flush();
+            assert.strictEqual(attempts, 1);
+            assert.deepStrictEqual(requests, []);
+            return;
+        }
         if (lateFailure) {
             if (!rejectWarmup) await step();
             assert(rejectWarmup, 'late warm-up must issue one demand-driven attach');
@@ -156,6 +241,21 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         await step();
         assert.deepStrictEqual(pictures, [expected]);
         assert.strictEqual(session.snapshot().status, 'Live video');
+        if (retryRelease) {
+            turn(8);
+            await flush();
+            await waitWithSamples(mosaic, 15);
+            assert.deepStrictEqual(released, [1, 1]);
+            assert.deepStrictEqual(requests, [mosaic]);
+            events.currentState(idle);
+            await flush();
+            assert.deepStrictEqual(requests, [mosaic, mosaic]);
+            events.currentState(mosaic);
+            await flush();
+            assert.deepStrictEqual(pictures, ['CLFL', 'CRFR']);
+            assert.strictEqual(session.snapshot().status, 'Live video');
+            return;
+        }
         if (liveReadFailure) {
             assert.strictEqual(reads, 2, 'initial and post-acceptance camera reads');
             for (let i = 0; i < 3; i++) await step();
@@ -188,6 +288,7 @@ async function drive(background, { failures = 0, lateFailure, cachedParking, sti
         assert.deepStrictEqual(released, [attempts], 'reverse must release only the registered client');
         assert.strictEqual(ticks.size, 0);
     } finally {
+        net.createConnection = connect;
         Date.now = clock;
         global.setInterval = interval;
         global.clearInterval = clear;

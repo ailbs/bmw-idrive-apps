@@ -36,14 +36,15 @@ function cameraState(primary, secondary) {
 
 // Only a fresh ICAM report after changeState can confirm a request.
 // XView3D may veto the grant or signal that confirmation is pending.
-function grantFor(sample, accepted, now) {
+function grantFor(sample, accepted) {
     const status = mode(sample.state);
     if (status !== 'active') return status;
     if (!isMosaic(sample.state) || (mode(sample.secondary) === 'active' && !isMosaic(sample.secondary))) return 'busy';
     // Only primary notifications and getter results advance the sequence.
     // Use time for expiry and the sequence to order same-ms events.
-    if (!accepted || sample.sequence <= accepted.sequence || sample.activeAt === null) return 'pending';
-    return sample.activeAt >= accepted.at && now - sample.activeAt < MAX_AGE_MS ? 'confirmed' : 'pending';
+    if (!accepted || sample.sequence <= accepted.sequence || sample.activeAt === null ||
+        sample.activeAt < accepted.at) return 'pending';
+    return sample.checked ? 'confirmed' : 'awaitingSecondary';
 }
 
 class CameraState {
@@ -95,17 +96,18 @@ class CameraState {
         const state = cameraState(primary, secondary);
         // Only an absent optional interface can skip the secondary check.
         const checked = !!(sub && (sub.missing || secondary));
+        const fresh = now - this.at < MAX_AGE_MS;
+        const idleChecked = fresh && checked && mode(state) === 'idle';
         let sampledAt = 0;
-        if (checked && primary && primary.perspective !== 255 &&
-            (sub.missing || (mode(secondary) === 'idle' && secondary.perspective !== 255))) {
+        if (idleChecked && primary.perspective !== 255 && (sub.missing || secondary.perspective !== 255)) {
             sampledAt = sub.missing ? this.at : Math.min(this.at, reader.at);
         }
         return {
-            state, checked, sampledAt, secondary, missing: sub && sub.missing,
+            state, checked, idleChecked, sampledAt, secondary, missing: sub && sub.missing,
             // Fusion requires a positive proxy confirmation even if XView3D
             // goes active first. Its timestamp is distinct from idle retry data.
             sequence: this.sequence,
-            activeAt: checked && mode(primary) === 'active' ? this.at : null,
+            activeAt: fresh && mode(primary) === 'active' ? this.at : null,
             disconnected: reader && reader.disconnected,
             parking: isParkingView(primary) || isParkingView(secondary),
         };

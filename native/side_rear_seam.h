@@ -13,7 +13,31 @@ class Seam {
     // Span either side of the cut in output pixels. Aggregate a sliding
     // window of rows so the path also clears the top and bottom of an edge.
     static constexpr int Reach = 96, Radius = 12;
+    static constexpr float MaxSplitCost = 480.f;
+
+    // The seam cost already handles motion and scene texture. A separate
+    // constraint prevents a quiet gap between displaced silhouettes from
+    // scoring better than a path around both.
+    struct Outline {
+        int first, last, peak;
+        bool matches(Outline b) const {
+            // Both lenses should see the same polarity and comparable
+            // projected width and contrast, even if their exposure differs.
+            const int w = last-first, v = b.last-b.first;
+            const int a = std::abs(peak), c = std::abs(b.peak);
+            return peak*b.peak > 0 && std::min(w,v) >= 2 &&
+                   std::max(w,v) <= 2*std::min(w,v) && std::max(a,c) <= 2*std::min(a,c);
+        }
+    };
+    struct Span {
+        int lo, hi;
+        bool rear;
+        bool agrees(Span other) const {
+            return rear == other.rear && std::abs(lo-other.lo) <= 1 && std::abs(hi-other.hi) <= 1;
+        }
+    };
     struct Band {
+        Span protect;
         uint8_t rear[Cols], side[Cols], activity[Cols];
         int first, last;
         float exposure, preference, anchor;
@@ -30,15 +54,90 @@ class Seam {
         return std::abs(row[std::min(i+1, Cols-1)] - row[std::max(i-1, 0)]);
     }
 
+    struct Range {
+        int low = 255, high = 0;
+        void include(const uint8_t *row, int first, int last) {
+            for (int i = first; i <= last; ++i) {
+                low = std::min(low, int(row[i]));
+                high = std::max(high, int(row[i]));
+            }
+        }
+    };
+
     // Include an interior point so a foreground filling the entire
     // overlap is distinguishable from two flat, differently exposed tiles.
     static float contrast(const uint8_t *row, int first, int last, int interior) {
-        int lo = interior, hi = interior;
+        Range levels{interior, interior};
+        levels.include(row, first, last);
+        return lens::smooth((levels.high - levels.low - 4) / 14.);
+    }
+
+    // Bracket all adjacent contours, including weaker neighbours. A single
+    // sharp pulse contributes about four peak heights to this gradient.
+    static Outline outline(const uint8_t *row, int first, int last) {
+        constexpr int threshold = 10;
+        int peak = 0, total = 0, start = last, end = first;
         for (int i = first; i <= last; ++i) {
-            lo = std::min(lo, int(row[i]));
-            hi = std::max(hi, int(row[i]));
+            const int edge = std::abs(row[i+1] - row[i-1]);
+            total += std::max(0, edge-2);
+            peak = std::max(peak, edge);
+            if (edge >= threshold) {
+                if (i-start > Reach/Step) return {};
+                start = std::min(start, i);
+                end = i;
+            }
         }
-        return lens::smooth((hi - lo - 4) / 14.);
+        if (peak < threshold || total > 8*peak) return {};
+        // If the ends differ, one outline can be cropped by the nearer edge.
+        if (std::abs(row[last]-row[first]) > peak/2) {
+            if (start-first < last-end) start = first;
+            else end = last;
+        }
+        if (end-start > Reach/Step) return {};
+        // Measure polarity against the surrounding background. One edge
+        // may lie beyond the lens, so its gradient alone is ambiguous.
+        Range background;
+        background.include(row, first, start-2);
+        background.include(row, end+2, last);
+        if (background.high-background.low > std::max(threshold, peak/4)) return {};
+        Range group;
+        group.include(row, start-1, end+1);
+        const bool bright = group.high-background.high > background.low-group.low;
+        return {start, end, bright ? peak : -peak};
+    }
+
+    static Span protectedSpan(const Band &r) {
+        // Look beyond the allowed cuts to include partially visible contours.
+        constexpr int margin = 3;
+        const auto rear = outline(r.rear, 1, std::min(Cols-2, r.last+2*margin));
+        if (!rear.peak) return {};
+        const auto side = outline(r.side, std::max(1, r.first-2*margin), Cols-2);
+        if (!rear.matches(side)) return {};
+        const int lo = std::min(rear.first, side.first)-margin;
+        const int hi = std::max(rear.last, side.last)+margin;
+        // Rear pixels precede the cut, mirror pixels follow it. If the
+        // mirror image comes first, a cut in the gap hides both copies.
+        // Favour the same lens on every opening while that route fits.
+        if (hi <= r.last || side.first < rear.first) return {lo, hi, true};
+        if (lo >= r.first) return {lo, hi, false};
+        return {};
+    }
+
+    // Extend the constraint one sample above and below a supported
+    // group. Otherwise the smoothed path can clip its top and bottom.
+    Span protection(int j) const {
+        constexpr int required = 5;
+        for (int offset : {0, -1, 1}) {
+            const int y = j+offset;
+            if (y < 0 || y >= Rows) continue;
+            const Span p = band_[y].protect;
+            if (!p.hi) continue;
+            int count = 1;
+            for (int k = y-1; k >= 0 && count < required && p.agrees(band_[k].protect); --k) ++count;
+            for (int k = y+1; k < Rows && count < required && p.agrees(band_[k].protect); ++k) ++count;
+            if (count == required) return p;
+        }
+        return {};
     }
 
     void sample(const Mesh &rear, const Mesh &side, const uint8_t *back, const uint8_t *mirror) {
@@ -74,6 +173,7 @@ class Seam {
             // start or when the object has stopped moving in the image.
             preference[j] = contrast(r.side, r.first, Cols-1, b.read<1>(mirror, W*3/4)) -
                             contrast(r.rear, 0, r.last, a.read<1>(back, W/4));
+            r.protect = protectedSpan(r);
             int delta = 0;
             for (int i = 37; i < 62; ++i) delta += r.rear[i] - r.side[i+5];
             r.exposure = delta / 25.f;
@@ -152,7 +252,7 @@ class Seam {
         const float risk = .10f*split;
         const float beyond = std::max(0, std::abs(motion)-Reach);
         const float jitter = .020f*std::min(40*40, motion*motion);
-        return 480*risk/(480+risk) + jitter + inertia*motion*motion + .125f*beyond*beyond;
+        return MaxSplitCost*risk/(MaxSplitCost+risk) + jitter + inertia*motion*motion + .125f*beyond*beyond;
     }
 
     // Minimise the accumulated disagreement along one continuous path.
@@ -217,6 +317,14 @@ class Seam {
                 row[i] = best + diff*.23f + weight*(x-nominal)*(x-nominal) +
                          (1-std::abs(r.preference))*penalty;
             }
+            // Only a coherent group in this pair can override path history.
+            const Span p = protection(j);
+            if (p.hi) {
+                const int edge = p.rear ? std::min(r.last, p.hi) : std::max(r.first, p.lo);
+                const int step = p.rear ? -1 : 1;
+                for (int i = edge+step; i >= r.first && i <= r.last; i += step)
+                    row[i] += (MaxSplitCost/2) * (5 + std::abs(i-edge));
+            }
         }
         const float *last = costs[(Rows-1)%2];
         int best = int(std::min_element(last,last+Cols) - last);
@@ -267,10 +375,16 @@ public:
             r.first = 2;
             r.last = Cols-3;
             constexpr int low = 7*64, high = (W/2-8)*64;
-            for (int i = 0; i < Cols; ++i) {
-                const int x = Start + Step*i;
-                if (left_ ? b.at<1>(x).x < low : b.at<1>(x).x > high) r.first = std::max(r.first, i+1);
-                if (left_ ? a.at<1>(x).x < low : a.at<1>(x).x > high) r.last = std::min(r.last, i-1);
+            // Each scanline is monotonic from one lens to the other.
+            while (r.first < r.last) {
+                const int u = b.at<1>(Start + Step*r.first).x;
+                if (left_ ? u >= low : u <= high) break;
+                ++r.first;
+            }
+            while (r.last > r.first) {
+                const int u = a.at<1>(Start + Step*r.last).x;
+                if (left_ ? u >= low : u <= high) break;
+                --r.last;
             }
             // The upper overlap can contain two very different outlines of
             // the same distant structure. Stay on the rear lens longer there,

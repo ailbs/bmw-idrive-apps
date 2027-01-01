@@ -130,7 +130,7 @@ static void check(bool left) {
     Bytes rear = tiles(215, 30), side = tiles(left ? 100 : 195, left ? 195 : 100);
     auto push = [&](uint32_t n, uint32_t ts, int64_t us, int tag) {
         Bytes image = tag == 9 ? rear : side;
-        return pair.push({n, ts, us, tag}, image);
+        return pair.push({n, ts, us, tag}, image, 0);
     };
     assert(!push(1, 10, 1000, 9));
     assert(!push(2, 3010, 34000, 0)); // unidentified frame breaks the pair
@@ -140,7 +140,7 @@ static void check(bool left) {
     assert(!push(7, 21010, 180000, 9)); // decoder skipped one
     assert(!push(8, 24010, 210000, 9));
     assert(!push(9, 24010, 218000, 10)); // same timestamp
-    pair.reset();
+    pair.restart(1);
     assert(!push(10, 0xfffffff0u - 6000, 247000, 9));
     assert(push(11, 0xfffffff0u - 3000, 280000, 10) == 247000);
     const auto first = pair.pixels;
@@ -210,48 +210,90 @@ static void crossing(bool left) {
     assert(first == dst);
 }
 
+static constexpr int TargetRadius = 10;
+static bool markTarget(const fusion::lens::Mesh::Line &line, uint8_t *tile, int x, int target) {
+    int a = line.at<1>(x-TargetRadius).x / 64, b = line.at<1>(x+TargetRadius).x / 64;
+    if (a > b) std::swap(a, b);
+    const int y = line.at<1>(x).y / 64;
+    if (a < 0 || b >= Width/2 || y < 6 || y+6 >= Height) return false;
+    for (int row = y-6; row <= y+6; ++row)
+        std::fill_n(tile + row*Width + a, b-a+1, target);
+    return true;
+}
+
 // Parallax can put a small object on opposite sides of the seam. While
 // both cameras see the whole object, the output should show it once.
-static void smallTarget(bool left, bool dark, bool reverse) {
+static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sampleY, int disparity) {
     using Mesh = fusion::lens::Mesh;
     Mesh rearMap(left, true), sideMap(left, false);
-    Mesh::Line back(rearMap, 180, 1), mirror(sideMap, 180, 1);
-    const int background = dark ? 204 : 48, target = dark ? 48 : 204;
+    Mesh::Line back(rearMap, sampleY, 1), mirror(sideMap, sampleY, 1);
+    const int background = dark ? 48+contrast : 48, target = dark ? 48 : 48+contrast;
     Bytes rear(FrameBytes, background), side(FrameBytes, background), dst(FrameBytes);
-    constexpr int radius = 10;
-    auto draw = [&](const Mesh::Line &line, uint8_t *tile, int x) {
-        int a = line.at<1>(x-radius).x / 64, b = line.at<1>(x+radius).x / 64;
-        if (a > b) std::swap(a, b);
-        const int y = line.at<1>(x).y / 64;
-        if (a < 0 || b >= Width/2 || y < 6 || y+6 >= Height) return false;
-        for (int row = y-6; row <= y+6; ++row)
-            std::fill_n(tile + row*Width + a, b-a+1, target);
-        return true;
-    };
-    for (int disparity : {-40, 40}) {
-        fusion::Projection view(left);
-        int tested = 0;
-        for (int step = Width/4; step < 3*Width/4; step += 5) {
-            const int x = reverse ? Width-step : step;
-            std::fill_n(rear.begin(), Width*Height, background);
-            std::fill_n(side.begin(), Width*Height, background);
-            if (!draw(back, rear.data()+Width/2, x) ||
-                !draw(mirror, side.data()+(left ? 0 : Width/2), x+disparity)) continue;
-            view.render(rear.data(), side.data(), dst.data());
-            // Count substantial runs of foreground columns, ignoring thin blend fringes.
-            int columns[Width] = {};
-            for (int y = 0; y < Height; ++y)
-                for (int i = 0; i < Width; ++i)
-                    columns[i] += (dst[y*Width+i] >= 126) != dark;
-            int runs = 0, width = 0;
-            for (int height : columns) {
-                width = height >= 3 ? width+1 : 0;
-                if (width == radius/2) ++runs;
-            }
-            assert(runs == 1);
-            ++tested;
+    fusion::Projection view(left);
+    auto center = [&](fusion::Projection &projection) {
+        projection.render(rear.data(), side.data(), dst.data());
+        // Count substantial runs of foreground columns, ignoring thin blend fringes.
+        int columns[Width] = {};
+        for (int y = 0; y < Height; ++y)
+            for (int i = 0; i < Width; ++i)
+                columns[i] += (dst[y*Width+i] >= 48+contrast/2) != dark;
+        int runs = 0, width = 0, count = 0, sum = 0;
+        for (int i = 0; i < Width; ++i) {
+            width = columns[i] >= 3 ? width+1 : 0;
+            if (width == TargetRadius/2) ++runs;
+            count += columns[i];
+            sum += i*columns[i];
         }
-        assert(tested > 0);
+        assert(runs == 1);
+        return sum / count;
+    };
+    int tested = 0, previous = -1;
+    for (int step = Width/4; step < 3*Width/4; step += 5) {
+        const int x = reverse ? Width-step : step;
+        std::fill_n(rear.begin(), Width*Height, background);
+        std::fill_n(side.begin(), Width*Height, background);
+        if (!markTarget(back, rear.data()+Width/2, x, target) ||
+            !markTarget(mirror, side.data()+(left ? 0 : Width/2), x+disparity, target)) continue;
+        const int current = center(view);
+        if (disparity < 0) {
+            // Both copies could be lost in the gap. Keeping just one is
+            // insufficient if opening later moves it to the other lens.
+            fusion::Projection fresh(left);
+            assert(std::abs(current-center(fresh)) <= TargetRadius);
+            if (tested) assert(std::abs(current-previous) <= TargetRadius);
+            previous = current;
+        }
+        // Hold the first valid position through the observation window.
+        // A stationary target must survive after motion cues disappear.
+        if (!tested && contrast == 30 && disparity < 0)
+            for (int i = 1; i < 13; ++i) center(view);
+        ++tested;
+    }
+    assert(tested > 0);
+}
+
+// Both cameras see the same adjacent light and dark targets. Skirting
+// the stronger contour must not remove the weaker one in both lenses.
+static void neighbours(bool left, int y, int x, int disparity, int distance) {
+    using Mesh = fusion::lens::Mesh;
+    Mesh rearMap(left, true), sideMap(left, false);
+    Mesh::Line back(rearMap, y, 1), mirror(sideMap, y, 1);
+    Bytes rear(FrameBytes, 80), side(FrameBytes, 80), dst(FrameBytes);
+    for (int offset : {0, distance}) {
+        const int value = offset ? 50 : 224;
+        const bool a = markTarget(back, rear.data()+Width/2, x+offset, value);
+        const bool b = markTarget(mirror, side.data()+(left ? 0 : Width/2), x+disparity+offset, value);
+        assert(a && b);
+    }
+    fusion::Projection view(left);
+    for (int i = 0; i < 10; ++i) {
+        view.render(rear.data(), side.data(), dst.data());
+        int light = 0, dark = 0;
+        for (int p = 0; p < Width*Height; ++p) {
+            light += dst[p] >= 152;
+            dark += dst[p] <= 65;
+        }
+        assert(light >= TargetRadius*TargetRadius && dark >= TargetRadius*TargetRadius);
     }
 }
 
@@ -362,9 +404,10 @@ static void timing() {
     frame.source_w = 1280;
     frame.source_h = 480;
     frame.output_held = 0;
+    uint32_t ssrc = 1;
     auto push = [&](int n, int64_t delay = 0) {
         fusion::Frame f{uint32_t(n), uint32_t(n * 3000), n * 33000, n % 2 ? 9 : 10};
-        capture.submitted(f);
+        capture.submitted(f, ssrc);
         return capture.compose(frame, f, 50000, f.arrived + delay);
     };
     assert(!push(1) && !push(2)); // first tile before authorization
@@ -376,31 +419,54 @@ static void timing() {
     assert(!push(5)); // unexpected camera layout
     frame.source_h = 480;
     assert(!push(6) && !push(7, 120001));
-    assert(!push(8) && push(9) == 264000);
+    // Each arrives at the pairer at age 100 ms. At composition #8 is
+    // already 133 ms old. Keep #9 and accept it at exactly 120 ms.
+    assert(!push(8, 100000) && !push(9, 100000));
+    assert(push(10, 87000) == 297000);
 
     // New packet arrivals cannot keep an old pair alive. Even a missing
     // timestamp between repeats must preserve the published RTP watermark.
-    int64_t arrived = 297000;
+    int64_t arrived = 417000;
     auto next = [&](uint32_t serial, uint32_t ticks) {
         arrived += 33000;
         fusion::Frame f{serial, ticks, arrived, serial % 2 ? 9 : 10};
-        capture.submitted(f);
+        capture.submitted(f, ssrc);
         const auto start = capture.compose(frame, f, 50000, arrived);
         if (start) assert(start == arrived - 33000);
         return start != 0;
     };
-    assert(!next(10, 24000) && !next(11, 27000));
+    assert(!next(11, 27000) && !next(12, 30000));
     frame.output_held = -1;
-    assert(!next(12, 30000));
+    assert(!next(13, 33000));
     frame.output_held = 0;
-    assert(!next(13, 24000) && !next(14, 27000));
-    assert(!next(15, 27000) && !next(16, 30000)); // overlaps last output
-    assert(next(17, 33000));
-    // New sequence, then a natural wrap between two completed pairs.
+    assert(!next(14, 27000) && !next(15, 30000));
+    assert(!next(16, 30000) && !next(17, 33000)); // overlaps last output
+    assert(next(18, 36000));
+    // A local decoder restart must not release a complete old pair.
+    assert(!next(1, 24000) && !next(2, 27000));
+    assert(!next(3, 39000) && next(4, 42000));
+    // A single foreign picture must not forget A or consume a clock.
+    for (ssrc = 100; ssrc < 120; ++ssrc) assert(!next(1, 100));
+    ssrc = 1;
+    assert(!next(1, 39000) && !next(2, 42000));
+    assert(!next(3, 45000) && next(4, 48000));
+
+    // B can cross its own wrap even if A publishes between its two pairs.
+    ssrc = 2;
     assert(!next(1, 0xfffffff0u - 3000) && next(2, 0xfffffff0u));
-    assert(!next(3, 2984) && next(4, 5984));
-    assert(!next(5, 0xfffffff0u) && !next(6, 2984)); // old pair across wrap
-    assert(!next(1, 1) && next(2, 3001));  // restart at lower ticks
+    ssrc = 1;
+    assert(!next(1, 39000) && !next(2, 42000));
+    assert(!next(3, 51000) && next(4, 54000));
+    ssrc = 2;
+    assert(!next(1, 2984) && next(2, 5984));
+    assert(!next(3, 0xfffffff0u) && !next(4, 2984)); // old pair across wrap
+
+    // No eviction on exhaustion. A known source can still advance.
+    for (ssrc = 3; ssrc <= 8; ++ssrc) assert(!next(1, 1) && next(2, 3001));
+    assert(!next(1, 1) && !next(2, 3001));
+    ssrc = 1;
+    assert(!next(1, 51000) && !next(2, 54000));
+    assert(!next(3, 57000) && next(4, 60000));
 }
 
 static void bench(bool left) {
@@ -448,9 +514,24 @@ int main(int argc, char **argv) {
         crossing(true);
         crossing(false);
         for (bool left : {true, false}) {
-            smallTarget(left, false, false);
-            smallTarget(left, true, true);
+            for (int disparity : {-40, 40}) {
+                smallTarget(left, false, false, 156, 180, disparity);
+                smallTarget(left, true, true, 156, 180, disparity);
+                smallTarget(left, false, false, 30, 180, disparity);
+                smallTarget(left, true, false, 30, 260, disparity);
+                smallTarget(left, false, true, 30, 180, disparity);
+            }
+            smallTarget(left, false, false, 156, 180, -100);
+            // A gap wider than the motion window can hide both images.
+            for (int row : {80, 180, 340}) {
+                smallTarget(left, false, false, 156, row, -130);
+                smallTarget(left, true, true, 30, row, -130);
+            }
         }
+        neighbours(true, 180, 522, -100, 55);
+        neighbours(false, 260, 486, -70, 48);
+        neighbours(false, 88, 328, 56, 48);
+        neighbours(true, 282, 550, -85, -35);
         approaching(true);
         approaching(false);
         shadow(true);
