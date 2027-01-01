@@ -238,7 +238,9 @@ function linkTest() {
     let unavailable = 0;
     const link = new Link(console, () => { unavailable++; });
     try {
-        net.createConnection = () => socket;
+        const reader = new EventEmitter();
+        reader.destroy = () => { reader.destroyed = true; };
+        net.createConnection = (path, subscribe) => subscribe ? reader : socket;
         link.tick(true, 1);
         socket.emit('connect');
         assert(!link.prepare('left'));
@@ -301,7 +303,8 @@ function linkTest() {
         link.tick(false);
         const next = new EventEmitter();
         next.setTimeout = next.write = () => {};
-        net.createConnection = () => next;
+        assert(reader.destroyed);
+        net.createConnection = (path, subscribe) => subscribe ? new EventEmitter() : next;
         link.tick(true, 2);
         assert.strictEqual(link.socket, next);
         next.emit('connect');
@@ -479,7 +482,8 @@ async function pendingReaderTest() {
     const events = {}, writes = [], calls = [], readers = [];
     let change, pendingReplies = 0;
     const config = { enabled: false, screen: 'cluster', centreCorner: 'topLeft', sides: 'both', hideDelay: 1 };
-    net.createConnection = () => {
+    net.createConnection = (path, subscribe) => {
+        if (subscribe) return Object.assign(new EventEmitter(), { destroy() {} });
         socket = new EventEmitter();
         socket.setTimeout = () => {};
         socket.write = line => { pendingReplies++; writes.push(line.trim()); };
@@ -872,7 +876,7 @@ function packaging() {
     checkDecoderElf(elf);
     assert(!tool.files.some((f) => f.path.includes('.so')));
     assert.deepStrictEqual(tool.files.map(f => f.path).filter(f => f.endsWith('.js')).sort(),
-        ['bridge.js', 'frames.js', 'mgu_render_client.js', 'screens.js']);
+        ['bridge.js', 'frames.js', 'mgu_render_client.js', 'reports.js', 'screens.js']);
     assert(/^SupplementaryGroups=.*\btm_oap_app\b/m.test(unit));
     assert(elf.includes(Buffer.from('SC05')), 'package needs the matching decoder');
     for (const entry of tool.files.concat(tool.units)) assert(fs.existsSync(path.join(repo.tools[0].path, entry.path || entry.name)));
@@ -884,7 +888,7 @@ function packaging() {
     assert.deepStrictEqual(Object.keys(repo.tools[0].texts), ['zh-CN']);
     assert.strictEqual(spec.texts['zh-CN'].title, '转向辅助');
     assert.strictEqual(repo.tools[0].texts['zh-CN'].title, '转向辅助视频服务');
-    for (const name of ['indicators', 'session', 'turn', 'camera', 'camera-state', 'link']) {
+    for (const name of ['indicators', 'session', 'turn', 'camera', 'camera-state', 'link', 'fusion-log']) {
         const file = name + '.js';
         assert.strictEqual(fs.readFileSync(path.join(appRoot, file), 'utf8'),
             fs.readFileSync(path.join('apps/turn_view_assist', file), 'utf8'));
@@ -908,6 +912,7 @@ function packaging() {
     await cameraTest();
     for (const target of ['cluster', 'topLeft', 'topRight']) await switchTest(target);
     linkTest();
+    require('./fusion-log')(appRoot);
     await sessionTest();
     await pendingReaderTest();
     await require('./blindspot')(appRoot);

@@ -29,23 +29,30 @@ The browser simulator grants perspective 7 and picks a local preview based on th
 
 For offline replay, pipe pairs of 1088 × 408 frames into `dist/native/fusion_test L` or `dist/native/fusion_test R`. Send the front and rear views side by side in the first frame, then the left and right views in the second. Each pair produces one combined frame. Replay skips the source and timing checks that the decoder runs on live video. Start a fresh process for each clip and direction. Compare identical frame pairs from the same starting point, then vary the start to check how the initial alignment responds. Compare the opening pair, then the 8th, 16th and 28th pictures against the same timestamps from a full replay. Keep the input timestamps and orientation identical. A start with little detail can use all 12 measurements before a 16-frame transition. Watch the roofline and kerb for steps and watch posts for a sudden change of angle. Review vehicles crossing the seam frame by frame. A steadier seam alone cannot rule out a missing or duplicated object.
 
-Run `make -C native fusion-bench` to time each direction. Both simulated cameras change with every frame. The benchmark reports construction time and the first render, which includes alignment, separately. After 20 warm-up frames it takes 400 samples. To measure all the initial matching work, time the first 28 pictures of a fresh replay separately. Each sample covers seam selection and projection of all three colour planes. Camera startup, waiting for frames, decoding, rendering and display time are outside the measurement.
+Run `make -C native fusion-bench` to time each direction with moving synthetic targets. It measures projection setup and the first call to `render` separately. That call includes the first alignment check. After 20 warm-up frames the benchmark reports the median and p95 of 400 more calls, including seam selection and projection of all three colour planes. For the full alignment period, time the first 28 pictures of a fresh replay separately. These timings exclude camera startup, frame acquisition, decoding, pairing, log delivery and screen output.
 
 For background, see [video stitching with motion-aware seams](https://openaccess.thecvf.com/content_cvpr_workshops_2015/W10/papers/Jiang_Video_Stitching_With_2015_CVPR_paper.pdf) and the [Ultra Video Group live stitcher](https://github.com/ultravideo/video-stitcher). This decoder uses a coarse alignment and a continuous path through the current overlap. It does not buffer future frames or require OpenCV.
 
 ### On a bench or with the vehicle in Park
 
-1. Check the app's QR log. After the receiver is ready, look for `changeState returned, attempt=1 perspective=7`. If a second call returns, the log shows `attempt=2`.
-2. Look for `Video display authorized` and a session entry with `icam=DR_ACTIVE/7/MODE_MOSAIK`. The perspective can also be 9 or 10. Check the output command for `FL` on a left turn or `FR` on a right turn.
-3. Check the decoder journal separately. `First fusion` shows the arrival gap between the first two frames paired successfully. When the view closes, `Fusion request` reports the counts below. These counters do not appear in the QR log.
+1. Test one direction at a time. Cancel the signal even if the view never appeared. Wait for any closing delay to finish, then open **Settings → QR log** and photograph every page.
+2. Look for `changeState returned, attempt=1 perspective=7` and any retry (`attempt=2`). Check for `Video display authorized` and `icam=DR_ACTIVE/7/MODE_MOSAIK`. The camera may also report perspective 9 or 10. The display command carries `FL` for left or `FR` for right.
+3. Find `Fusion request` for the turn you tested. Match lines by request number and side (`L` or `R`) within the same session. A long summary can span several lines. The decoder writes it when capture ends, even if it produced no combined image.
 
-| Counter | What it counts |
+If the summary is missing, pairing is unknown. Check the [service journals](#video-service-logs) for that request. An older component, a lost log connection or a request that never reached the decoder can all leave the QR log without a summary.
+
+| What to check | How to read it |
 | --- | --- |
-| `rear` / `sides` | Frames tagged 9 (front and rear) or 10 (left and right) |
-| `unknown` | Frames with an unsupported or missing tag |
-| `unmatched` | Frames that could not be traced through decoding and scaling by timestamp |
-| `layout` | Frames with an unexpected aspect ratio |
-| `pairs` | Frame pairs the decoder combined |
+| `auth`, `guard` | `auth=1` means the decoder received permission to publish. `guard` counts frames rejected because they arrived before the 120 ms transition ended. |
+| `packetMs`, `sps`, `decodedMs`, `decoded` | Check for the first packet, a sequence parameter set (`sps=1`) and usable decoded pictures. A time of `-1` means the event never occurred. |
+| `rear`, `sides`, `unknown` | Inputs submitted with tag 9 (front and rear), tag 10 (left and right) or an unrecognised or missing tag. Both known tags are needed. |
+| `layout`, `unmatched`, `tag` | Check the input aspect ratio, whether decoder and scaler timestamps trace to the same input, and whether its tag is usable. |
+| `stale`, `expired`, `maxAgeUs`, `maxHeld` | `stale` counts newly decoded frames over 120 ms old. `expired` counts waiting frames over that limit. `maxAgeUs` measures the longest time from the first packet of a frame to its age check after the guard, in microseconds. `maxHeld` measures the largest decoder lag in input frames, with `-1` for unknown. |
+| `source`, `replay`, `same`, `seq`, `rtp`, `gap` | Check for exhausted source slots, repeated or older timestamps, identical tags, nonconsecutive inputs or invalid timing. Both the RTP and reception intervals must be within 60 ms. |
+| `queueLate`, `overflow`, `loss`, `damaged`, `corrupt`, `decoderError` | Check for packets queued over 120 ms, queue drops, RTP sequence gaps, damaged input, invalid decoder output or a decoder failure. |
+| `pairs`, `firstMs`, `gapUs`, `postedMs` | `pairs=0` means no pair was combined. For the first match, `firstMs` marks the pairing check and `gapUs` measures the reception interval in microseconds. `postedMs` marks the first combined picture passed to the display loop. Check `Live video` separately. |
+
+The app measures `elapsed_ms` from `Video preparation started`. The decoder measures the `Ms` fields from the start of its own capture request, including preparation before display authorization. Neither clock starts at the indicator signal. A long wait for authorization alone cannot explain a frame rejected at pairing. A request may have both rejected frames and successful pairs. Some counters only appear when nonzero.
 
 Even when `pairs` increases, check the screen itself. Place fixed targets on both sides of the seam, then move a target across it under controlled conditions. Stop if you see the wrong side, lose coverage or find that the factory parking camera fails to take priority.
 
@@ -76,7 +83,7 @@ The IterioDev pattern keeps the video process alive and turns the picture on and
 | First turn after enable | already connected | attach and request perspective | camera call plus native stream initialization |
 | Next turn while enabled | already connected | detach then attach again | camera call plus native stream initialization |
 
-The local regression measures these transitions and confirms that enabled idle has no `clientAttach`, while the first turn has exactly one attach and the end of the turn has one detach. Run `npm run bench:lifecycle` for a host-only control-link comparison. It reports median and p95 for creating and closing a link on every iteration versus reusing one link, plus socket counts. It excludes BMW SOME/IP, AVB, MSDK decode and renderer work, so it demonstrates avoided lifecycle work rather than vehicle latency. On the head unit, compare the QR log with the two service journals to measure the real stages.
+The lifecycle tests check that the app stays detached while idle, attaches once on the first turn and detaches when it ends. Run `npm run bench:lifecycle` to compare the median and p95 time for two paths with mock sockets. The cold loop opens and closes two sockets per iteration, one for control and one for summaries. The warm loop opens both once and times only the heartbeats. This measures local JavaScript work. It excludes socket I/O, BMW SOME/IP, AVB, hardware decoding and display latency.
 
 ## Driving scenarios
 
@@ -119,7 +126,9 @@ Both video services send standard output and errors to the system journal. After
 journalctl -u turn-view-assist.service -u turn-view-assist-decoder.service -n 100 --no-pager
 ```
 
-Look for the decoder connection, AVB receiver registration and the first decoded frame for the requested display. Compare their timestamps with the app's **Settings → QR log**. The QR log covers the app only. The app records `Video preparation started`, `Video receiver ready`, the camera call result and `Video display authorized`. Its `elapsed_ms` values start at preparation. The decoder logs First video packet and First decoded frame once per local request, timed from decoder initialization start. The enabled-session lease is expected to be ready before a new turn. Compare that stage separately from camera attach, native stream initialization, first packet, first decoded frame and visible video. These local clocks have different starting points. A packet without a decoded frame points to the input format, parameter sets or decoder. A decoded frame can precede camera authorization. Waiting for fresh sequence means the decoder discarded buffered input because frame timestamps were missing. Check for a new sequence within the three-second display window. Look for Decoded frame received, opening display in the bridge journal to confirm delivery. For a missing centre view, check for **Centre video setup**, **Centre video open** or **Centre video write**. A **mgu-render error** can indicate that the renderer rejected the video file after a successful write. Verify the shared file owner, group, permissions and removal after withdrawal. Check for **Live video** in the app and verify the actual screen separately.
+Match `Fusion request` in the decoder journal to the [QR summary](#on-a-bench-or-with-the-vehicle-in-park). Check `First video packet`, `First decoded frame` and `First fusion` for the same request. Decoding may start before camera authorization. The bridge logs `Decoded frame received, opening display` when it opens a screen. If a picture reached the display loop but never appeared, check the three-second visibility deadline, renderer errors and, for the centre screen, shared file ownership and permissions. Look for `Centre video setup`, `Centre video open` or `Centre video write` failures.
+
+For a legacy side-only request, `Waiting for fresh sequence` means the decoder discarded buffered input because a frame timestamp was missing. Check whether a new sequence arrived before the display deadline.
 
 ## Before a release
 

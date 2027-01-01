@@ -155,6 +155,15 @@ static void strict_stream() {
     send({0x68,0x50});
     send({0x65,0x88,76,0x80}, true);
     assert(frames == Bytes{76} && arrival == restart && timestamp == tick);
+    assert(stream.stats().sawSps && stream.stats().gaps >= 3 && stream.stats().bad);
+    woc::PacketQueue::Packet expired;
+    expired.source = 6;
+    expired.dropped = 7;
+    expired.waited_us = 120001;
+    assert(stream.push(expired, &error));
+    assert(stream.stats().queuedOut == 1 && stream.stats().overflow == 7);
+    assert(stream.select(7, &error, true));
+    assert(!stream.stats().queuedOut && !stream.stats().overflow && !stream.stats().sawSps);
 }
 
 int main() {

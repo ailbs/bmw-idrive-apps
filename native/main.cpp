@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <cstdio>
 #include <cstring>
 #include <poll.h>
@@ -29,10 +30,28 @@ bool send_all(int fd, const void *bytes, size_t len) {
     return true;
 }
 
-int run(int fd, const char *bus, const char *device, const std::string &clusterPath) {
+// One best-effort write after withdrawal. Never wait for a log reader or
+// put a partial record on the stream carrying display acknowledgements.
+void reportCapture(const char *path, const std::string &line) {
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (std::strlen(path) + 4 >= sizeof addr.sun_path) return;
+    std::snprintf(addr.sun_path, sizeof addr.sun_path, "%s.log", path);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    if (fcntl(fd, F_SETFL, O_NONBLOCK) == 0 &&
+        connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0) {
+        const auto record = line + "\n";
+        if (send(fd, record.data(), record.size(), 0) != ssize_t(record.size()))
+            std::fprintf(stderr, "Incomplete fusion report\n");
+    }
+    close(fd);
+}
+
+int run(int fd, const char *bus, const char *device, const std::string &clusterPath, const char *path) {
     // Display resources are destroyed before joining the decoder thread.
     Receiver receiver;
-    if (!receiver.start(bus, device)) return 1;
+    if (!receiver.start(bus, device, [path](const std::string &line) { reportCapture(path, line); })) return 1;
     centre::Output centreScreen;
     cluster::Session clusterScreen(clusterPath);
     display::Control control(fd);
@@ -128,7 +147,7 @@ int main(int argc, char **argv) {
 #else
     const std::string clusterPath = cr::kDefaultSocket;
 #endif
-    int result = run(fd, argv[1], argv[2], clusterPath);
+    int result = run(fd, argv[1], argv[2], clusterPath, argv[3]);
     close(fd);
     return result;
 }

@@ -28,7 +28,8 @@ void *ias_avbbridge_create_receiver(const char *, const char *stream) {
 int ias_avbbridge_register_H264_cb(void *handle, void (*callback)(void *, const IasAvbPacket *, void *), void *user) {
     const bool delayed = std::getenv("TEST_DELAYED") != nullptr;
     const char *fusion = std::getenv("TEST_FUSION");
-    fake_msdk::delay = fusion ? 1 : (delayed ? 2 : 0);
+    const bool lag = fusion && !std::strcmp(fusion, "delayed");
+    fake_msdk::delay = lag ? 3 : fusion ? 1 : (delayed ? 2 : 0);
     fake_msdk::timestamps = !std::getenv("TEST_NO_TIMESTAMP");
     running = true;
     producer = std::thread([=] {
@@ -60,7 +61,7 @@ int ias_avbbridge_register_H264_cb(void *handle, void (*callback)(void *, const 
                 if (tagged) emit(mosaicSei(view), false);
                 if (idr) emit({0x65,0x88,value,0x80}, true);
                 else emit({0x41,0x98,value,0x80}, true);
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                std::this_thread::sleep_for(std::chrono::milliseconds(lag ? 33 : 30));
             }
             return;
         }

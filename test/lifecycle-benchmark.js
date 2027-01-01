@@ -49,8 +49,8 @@ function runCold(iterations) {
             samples.push(performance.now() - start);
         }
     } finally { net.createConnection = original; }
-    assert.strictEqual(counter.opened, iterations);
-    assert.strictEqual(counter.closed, iterations);
+    assert.strictEqual(counter.opened, 2 * iterations); // control + observer
+    assert.strictEqual(counter.closed, counter.opened);
     return { median_ms: percentile(samples, 0.5), p95_ms: percentile(samples, 0.95), sockets: counter.opened };
 }
 
@@ -74,8 +74,8 @@ function runWarm(iterations) {
         }
         link.tick(false, iterations + 1);
     } finally { net.createConnection = original; }
-    assert.strictEqual(counter.opened, 1);
-    assert.strictEqual(counter.closed, 1);
+    assert.strictEqual(counter.opened, 2); // no new connection per heartbeat
+    assert.strictEqual(counter.closed, counter.opened);
     return { median_ms: percentile(samples, 0.5), p95_ms: percentile(samples, 0.95), sockets: counter.opened };
 }
 

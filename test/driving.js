@@ -106,7 +106,8 @@ async function drive(background, { service, retryRelease, silent, failures = 0, 
         if (service) {
             // Use Link's real reconnect schedule. Simulate only the bridge socket.
             const readyAt = now + 100 + 3200; // First signal is at +100 ms.
-            net.createConnection = () => {
+            net.createConnection = (path, subscribe) => {
+                if (subscribe) return Object.assign(new EventEmitter(), { destroy() {} });
                 const socket = new EventEmitter();
                 const failed = ++opens === 1 && service === 'retry';
                 socket.destroy = () => {};

@@ -130,7 +130,7 @@ static void check(bool left) {
     Bytes rear = tiles(215, 30), side = tiles(left ? 100 : 195, left ? 195 : 100);
     auto push = [&](uint32_t n, uint32_t ts, int64_t us, int tag) {
         Bytes image = tag == 9 ? rear : side;
-        return pair.push({n, ts, us, tag}, image, 0);
+        return pair.push({n, ts, us, tag}, image, 0, us);
     };
     assert(!push(1, 10, 1000, 9));
     assert(!push(2, 3010, 34000, 0)); // unidentified frame breaks the pair
@@ -151,6 +151,9 @@ static void check(bool left) {
     assert(!push(15, 8984, 419000, fusion::InvalidTag));
     assert(!push(16, 11984, 452000, 10));
     assert(!push(17, 14984, 485000, 3));
+    const auto &counts = pair.counts();
+    assert(counts.tag == 3 && counts.rtp == 2 && counts.gap == 1);
+    assert(counts.seq == 1 && counts.same == 1 && !counts.replay);
     // Distinct colours for every source and both chroma planes. Check every
     // output pixel to catch a neighbouring camera or a U/V layout mistake.
     for (int row = 0; row < Height * 3 / 2; ++row) {
@@ -423,6 +426,10 @@ static void timing() {
     // already 133 ms old. Keep #9 and accept it at exactly 120 ms.
     assert(!push(8, 100000) && !push(9, 100000));
     assert(push(10, 87000) == 297000);
+    // #6 also expired when #7 was late. #9 passed at the exact limit.
+    assert(capture.report() ==
+        "Fusion request=50 side=L rear=5 sides=5 unknown=0 unmatched=1 layout=1 pairs=1"
+        " firstMs=416 gapUs=33000 guard=1 stale=1 expired=2 maxAgeUs=153001");
 
     // New packet arrivals cannot keep an old pair alive. Even a missing
     // timestamp between repeats must preserve the published RTP watermark.
@@ -467,6 +474,35 @@ static void timing() {
     ssrc = 1;
     assert(!next(1, 51000) && !next(2, 54000));
     assert(!next(3, 57000) && next(4, 60000));
+    const auto line = capture.report();
+    assert(line.find(" firstMs=416 gapUs=33000 ") != std::string::npos);
+    assert(line.find(" source=2 replay=15") != std::string::npos);
+}
+
+static void ageLimits() {
+    fusion::Capture capture(false, 51, 1000);
+    Bytes image = tiles(50, 90);
+    woc::VideoFrame frame{};
+    frame.atlas = &image;
+    frame.source_w = 1280;
+    frame.source_h = 480;
+    frame.output_held = 0;
+    auto submit = [&](fusion::Frame input, int64_t now) {
+        capture.submitted(input, 1);
+        return capture.compose(frame, input, 100000, now);
+    };
+    // The old frame was received during the guard even though it is
+    // more than 120 ms old. It must not inflate the stale count.
+    assert(!submit({1, 1, 90000, 9}, 220000));
+    assert(!submit({2, 5401, 100000, 10}, 220000));
+    assert(!submit({3, 10801, 160000, 9}, 220001));
+    assert(capture.report() ==
+        "Fusion request=51 side=R rear=2 sides=1 unknown=0 unmatched=0 layout=0 pairs=0"
+        " guard=1 stale=0 expired=1 maxAgeUs=120001");
+    // The latest frame was kept. The next pair is valid at exactly
+    // 60 ms on each clock and 120 ms total age.
+    assert(submit({4, 16201, 220000, 10}, 280000) == 160000);
+    assert(capture.report().find(" pairs=1 firstMs=279 gapUs=60000 ") != std::string::npos);
 }
 
 static void bench(bool left) {
@@ -507,6 +543,7 @@ int main(int argc, char **argv) {
     if (argc == 1) {
         metadata();
         timing();
+        ageLimits();
         alignment(true);
         alignment(false);
         check(true);

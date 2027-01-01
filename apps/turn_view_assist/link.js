@@ -1,5 +1,7 @@
 'use strict';
 const net = require('net');
+const { observe } = require('./fusion-log');
+const CONTROL = '/run/turn-view-assist.sock';
 
 // A short renewable lease. Closing the socket also withdraws the picture.
 class Link {
@@ -50,7 +52,7 @@ class Link {
         if (this.socket) return this.send(this.command);
         if (now < this.retry) return;
         this.retry = now + 3000;
-        const socket = this.socket = net.createConnection('/run/turn-view-assist.sock');
+        const socket = this.socket = net.createConnection(CONTROL);
         // The control socket is the enabled-session lease. Bridge replies and
         // close/error events provide liveness, so idle periods must not expire
         // the lease and cold-start the decoder on the next turn.
@@ -73,6 +75,11 @@ class Link {
             if (this.status === 'clusterUnavailable' || (this.command[0] === 'P' && reply === 'W')) this.onUnavailable();
             else if (this.onVisibility && (becameReady || prepared !== this.prepared || visible !== (this.status === 'visible'))) this.onVisibility();
         });
+        // Subscribe only after the bridge has accepted this controller. No
+        // observer reply is needed to prepare, display or withdraw a view.
+        socket.once('data', () => {
+            if (this.socket === socket) this.closeReports = observe(CONTROL, this.log);
+        });
         socket.on('error', (e) => this.log.warn('Video service: ' + e.message));
         socket.on('close', () => {
             if (this.socket !== socket) return;
@@ -84,6 +91,8 @@ class Link {
         });
     }
     reset() {
+        if (this.closeReports) this.closeReports();
+        this.closeReports = null;
         this.socket = null;
         this.prepared = false;
         this.status = 'offline';

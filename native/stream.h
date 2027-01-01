@@ -21,7 +21,15 @@ public:
     }
     int64_t arrived() const { return arrived_; }
 
+    struct InputStats {
+        unsigned queuedOut = 0, gaps = 0, bad = 0;
+        uint64_t overflow = 0;
+        bool sawSps = false;
+    };
+    const InputStats &stats() const { return stats_; }
+
     bool select(int request, std::string *error, bool strict = false) {
+        stats_ = {};
         request_ = request;
         strict_ = strict;
         resetTransport();
@@ -32,7 +40,9 @@ public:
 
     bool push(const woc::PacketQueue::Packet &packet, std::string *error) {
         if (!request_ || packet.source != request_) return true;
+        stats_.overflow += packet.dropped;
         if (packet.waited_us > 120000) {
+            ++stats_.queuedOut;
             stale_ = true;
             return true;
         }
@@ -76,7 +86,7 @@ public:
                 // input here so the new timestamp can still begin with SPS.
                 if (end && hasSei_ && !hasSlice_ && sawSps_) input.ok = resetDecoder(input.error);
             }
-            if (type == 7) sawSps_ = true;
+            if (type == 7) stats_.sawSps = sawSps_ = true;
             if (!strict_ || sawSps_) {
                 decoder_.forget_last();
                 input.ok = decoder_.feed_nal(nal, size, output_, input.error, end);
@@ -96,8 +106,14 @@ public:
         // on_gap suppressed every callback, including a possible new SPS.
         // Start the fresh assembler with this packet. Its first sequence
         // number cannot cause another gap.
-        if (strict_ && rtp_.stats().gaps != gaps) return push(packet, error);
-        if (strict_ && (!parsed || rtp_.stats().dropped != input.dropped)) stale_ = true;
+        if (strict_ && rtp_.stats().gaps != gaps) {
+            ++stats_.gaps;
+            return push(packet, error);
+        }
+        if (strict_ && (!parsed || rtp_.stats().dropped != input.dropped)) {
+            ++stats_.bad;
+            stale_ = true;
+        }
         return input.ok;
     }
 
@@ -119,6 +135,7 @@ private:
 
     const char *device_;
     woc::Decoder::FrameSink output_;
+    InputStats stats_;
     int request_ = 0;
     bool stale_ = false, sawSps_ = false, strict_ = false, haveSource_ = false;
     bool hasSei_ = false, hasSlice_ = false;

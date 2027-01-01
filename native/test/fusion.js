@@ -6,6 +6,8 @@ const { once } = require('events');
 const fs = require('fs');
 const net = require('net');
 const readCluster = require('./renderer');
+const { Reports } = require('../../tools/turn-view-assist-service/reports');
+const { observe } = require('../../apps/turn_view_assist/fusion-log');
 const { Route } = require('../../tools/turn-view-assist-service/bridge');
 const { receive, CentreFile, W, H, SIZE } = require('../../tools/turn-view-assist-service/frames');
 
@@ -39,6 +41,12 @@ async function exercise(input, timestamps = true) {
                 left: ring[row], right: ring[row + W - 1] });
         },
     }), Date.now);
+    const summaries = [], reports = new Reports(route);
+    const output = reports.listen(path);
+    const subscribers = net.createServer(socket => reports.subscribe(socket));
+    subscribers.listen(path + '.control');
+    await Promise.all([once(output, 'listening'), once(subscribers, 'listening')]);
+    const stopObserving = observe(path + '.control', { info: line => summaries.push(line), warn: assert.fail });
     let feed;
     const server = net.createServer(socket => {
         feed = socket;
@@ -62,7 +70,7 @@ async function exercise(input, timestamps = true) {
         }
     }
     try {
-        await until(() => route.ready);
+        await until(() => route.ready && reports.active);
         for (const side of valid ? ['L', 'R'] : ['L']) {
             frames.length = 0;
             route.select('P' + side + 'F');
@@ -104,6 +112,30 @@ async function exercise(input, timestamps = true) {
         }
         route.select('0');
         assert(!centre.file);
+        // A change of display starts a new request. A preparation promoted
+        // to display must produce exactly one summary, including on failure.
+        await until(() => summaries.length >= route.request && summaries.every(line => journal.includes(line)));
+        assert.strictEqual(summaries.length, route.request);
+        summaries.forEach((line, i) => {
+            const side = i < 2 ? 'L' : 'R';
+            assert(line.startsWith('Fusion request=' + (i + 1) + ' side=' + side + ' '), line);
+            assert(line.length <= 300, line);
+            assert.match(line, / auth=1 packetMs=\d+ sps=1 decodedMs=\d+ decoded=[1-9]/);
+            if (valid) {
+                assert.match(line, / pairs=[1-9]\d* firstMs=\d+ gapUs=\d+ /);
+                assert.match(line, / maxHeld=1 postedMs=\d+/);
+            } else {
+                assert.match(line, / pairs=0 /);
+                assert(!line.includes('postedMs='));
+            }
+            if (!timestamps) assert.match(line, / unmatched=[1-9]/);
+            if (input === 'untagged') assert.match(line, / rear=0 sides=0 unknown=[1-9]/);
+            if (input === 'unpaired') assert.match(line, / rear=[1-9]\d* sides=0 /);
+            if (input === 'delayed') {
+                assert.match(line, / (expired|stale)=[1-9]/);
+                assert.match(line, / maxHeld=3/);
+            }
+        });
         feed.end();
         const [code] = await exit;
         assert.strictEqual(code, 0, journal);
@@ -111,6 +143,9 @@ async function exercise(input, timestamps = true) {
         clearTimeout(timeout);
         clearInterval(heartbeat);
         if (child.exitCode === null) child.kill();
+        stopObserving();
+        reports.close();
+        await Promise.all([subscribers, output].map(s => new Promise(resolve => s.close(resolve))));
         centre.close();
         await new Promise(resolve => server.close(resolve));
         await new Promise(resolve => renderer.close(resolve));
@@ -122,5 +157,6 @@ async function exercise(input, timestamps = true) {
     await exercise('untagged');
     await exercise('unpaired');
     await exercise('pair', false);
+    await exercise('delayed');
     console.log('OK: delayed tagged AVB to both fused views on centre and cluster, no output without both identified images');
 })();

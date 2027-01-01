@@ -3,6 +3,7 @@
 #include "video_profile.h"
 #include "stream.h"
 #include "mosaic_frames.h"
+#include <algorithm>
 #include <memory>
 #include <cerrno>
 #include <cstdio>
@@ -14,7 +15,7 @@ void test_pause();
 
 using Clock = woc::PacketQueue;
 
-bool Receiver::start(const char *bus, const char *device) {
+bool Receiver::start(const char *bus, const char *device, Report report) {
     std::string error;
     if (!avb_.start(bus, [this](const uint8_t *p, size_t n) {
         const auto id = capture_.load();
@@ -28,9 +29,9 @@ bool Receiver::start(const char *bus, const char *device) {
         std::perror("Decoder notification pipe");
         return false;
     }
-    worker_ = std::thread([this, device] {
+    worker_ = std::thread([this, device, report] {
         std::string failure;
-        decode(device, failure);
+        decode(device, failure, report);
         if (!failure.empty()) std::fprintf(stderr, "%s\n", failure.c_str());
         close(ready_[1]); // Wake the display loop on a decoder failure.
     });
@@ -83,25 +84,55 @@ bool Receiver::take(Picture &out) {
     return true;
 }
 
-void Receiver::decode(const char *device, std::string &error) {
+namespace {
+// Request-local times share the journal's origin. Zero is a valid elapsed time.
+struct Reception {
+    int64_t packetMs = -1, decodedMs = -1, postedMs = -1;
+    int32_t maxHeld = -1;
+    unsigned decoded = 0, corrupt = 0;
+    std::string describe(const Stream::InputStats &s, bool authorized, bool failed) const {
+        std::string text = " auth=" + std::to_string(authorized) +
+            " packetMs=" + std::to_string(packetMs) + " sps=" + std::to_string(s.sawSps) +
+            " decodedMs=" + std::to_string(decodedMs) + " decoded=" + std::to_string(decoded);
+        if (decoded) text += " maxHeld=" + std::to_string(maxHeld);
+        if (postedMs >= 0) text += " postedMs=" + std::to_string(postedMs);
+        if (corrupt) text += " corrupt=" + std::to_string(corrupt);
+        if (s.queuedOut) text += " queueLate=" + std::to_string(s.queuedOut);
+        if (s.overflow) text += " overflow=" + std::to_string(s.overflow);
+        if (s.gaps) text += " loss=" + std::to_string(s.gaps);
+        if (s.bad) text += " damaged=" + std::to_string(s.bad);
+        if (failed) text += " decoderError=1";
+        return text;
+    }
+};
+}
+
+void Receiver::decode(const char *device, std::string &error, const Report &report) {
     int32_t selected = 0, request = 0;
     int64_t started = 0, publishAfter = 0, arrived = 0;
-    bool firstPacket = false, firstFrame = false;
+    Reception input;
     int64_t outputsAfterGuard = 0;
     bool earlySequence = false, missingTimestamp = false;
     std::unique_ptr<fusion::Capture> fusionView;
     fusion::Origins origins;
     Stream stream(device, [&](const woc::VideoFrame &f) {
-        if (f.corrupted || !f.atlas || f.atlas->size() != video::FrameBytes) return;
-        if (!firstFrame) {
-            firstFrame = true;
+        if (f.corrupted || !f.atlas || f.atlas->size() != video::FrameBytes) {
+            ++input.corrupt;
+            return;
+        }
+        if (!input.decoded++) {
+            input.decodedMs = (Clock::now_us() - started) / 1000;
             std::fprintf(stderr, "First decoded frame request=%d elapsed_ms=%lld\n", request,
-                         (long long)((Clock::now_us() - started) / 1000));
+                         (long long)input.decodedMs);
         }
         if (fusionView) {
+            input.maxHeld = std::max(input.maxHeld, f.held);
             if (!publishAfter || wanted_.load().id != request) return;
             const auto older = fusionView->compose(f, origins.at(f.held), publishAfter, Clock::now_us());
-            if (older && wanted_.load().id == request) post(request, older, &fusionView->pixels());
+            if (older && wanted_.load().id == request) {
+                post(request, older, &fusionView->pixels());
+                if (input.postedMs < 0) input.postedMs = (Clock::now_us() - started) / 1000;
+            }
             return;
         }
         // Decode continuously, but never forward a frame during preparation.
@@ -124,6 +155,14 @@ void Receiver::decode(const char *device, std::string &error) {
         if (fusionView) fusionView->submitted(origins.at(0), stream.ssrc());
     });
 
+    auto finish = [&] {
+        if (!fusionView) return;
+        const auto line = fusionView->report() + input.describe(stream.stats(), publishAfter != 0, !error.empty());
+        std::fprintf(stderr, "%s\n", line.c_str());
+        report(line);
+        fusionView.reset();
+    };
+
     Clock::Packet packet;
     while (!queue_.closed()) {
         const auto selection = wanted_.load();
@@ -132,18 +171,20 @@ void Receiver::decode(const char *device, std::string &error) {
             const bool promote = next > 0 && selected == -next;
             selected = next;
             outputsAfterGuard = 0;
+            if (!promote) {
+                capture_.store(0);
+                finish();
+            }
             const auto now = Clock::now_us();
             publishAfter = next > 0 ? now + 120000 : 0;
             if (!promote) {
-                capture_.store(0);
                 request = next < 0 ? -next : next;
-                fusionView.reset();
                 if (selection.fusion)
                     fusionView = std::make_unique<fusion::Capture>(selection.fusion == 'L', request, now);
                 started = now;
-                firstPacket = firstFrame = false;
+                input = {};
                 earlySequence = missingTimestamp = false;
-                if (!stream.select(request, &error, bool(fusionView))) return;
+                if (!stream.select(request, &error, bool(fusionView))) break;
                 if (wanted_.load().id != selected) continue;
                 capture_.store(request);
                 if (next < 0) post(next, 0, nullptr);
@@ -154,21 +195,22 @@ void Receiver::decode(const char *device, std::string &error) {
         const auto wanted = wanted_.load().id;
         if (wanted != selected && wanted != request) continue;
         arrived = packet.arrived_us;
-        if (!firstPacket) {
-            firstPacket = true;
+        if (input.packetMs < 0) {
+            input.packetMs = (arrived - started) / 1000;
             std::fprintf(stderr, "First video packet request=%d elapsed_ms=%lld\n", request,
-                         (long long)((arrived - started) / 1000));
+                         (long long)input.packetMs);
         }
         const bool early = !publishAfter || arrived < publishAfter;
         if (!early && missingTimestamp) {
             // Reset outside the frame callback. Only packets received after
             // the guard can enter the new decoder.
             std::fprintf(stderr, "Waiting for fresh sequence request=%d (no frame timestamp)\n", request);
-            if (!stream.select(request, &error)) return;
+            if (!stream.select(request, &error)) break;
             earlySequence = missingTimestamp = false;
             outputsAfterGuard = 0;
         }
-        if (!stream.push(packet, &error)) return;
+        if (!stream.push(packet, &error)) break;
         if (early) earlySequence = stream.hasSequenceHeader();
     }
+    finish();
 }

@@ -2,6 +2,7 @@
 const net = require('net');
 const { receive, MAX_ID, FLASH_MS } = require('./frames');
 const screens = require('./screens');
+const { Reports } = require('./reports');
 
 // PLF/PRF prepare a fused source. A display appends FL/FR independently
 // of its window corner and of any optional mirror warning.
@@ -142,13 +143,16 @@ function serve() {
         console.info('Decoded frame received, opening display ' + command + ' request=' + route.request);
         return screens.open(command, file);
     }, () => Math.floor(process.uptime() * 1000));
+    const reports = new Reports(route);
     let owner, decoder, idle;
     const app = net.createServer((socket) => {
-        if (owner) return socket.destroy();
+        if (owner) return reports.subscribe(socket);
+        reports.close();
         owner = socket;
         clearTimeout(idle);
         socket.on('error', (e) => console.warn('Control', e.message));
         socket.on('close', () => {
+            reports.release();
             route.prepareReply = null;
             route.select('0');
             owner = null;
@@ -166,7 +170,9 @@ function serve() {
         receive(socket, route);
     });
     process.umask(0o117);
-    feed.listen('/run/turn-view-assist/frames.sock');
+    const path = '/run/turn-view-assist/frames.sock';
+    reports.listen(path);
+    feed.listen(path);
     setInterval(() => route.expire(), 50);
     process.on('SIGTERM', () => { route.select('0'); process.exit(0); });
 }

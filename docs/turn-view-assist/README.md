@@ -21,7 +21,9 @@ Pick a landmark on each side of the car and another behind it. A post, cone or p
 
 Look for missing, duplicated or misaligned objects where the views meet. If you use the instrument cluster, check that the gauges leave the edges of the picture visible.
 
-If the image freezes, shows the wrong side or covers a vehicle alert, switch off **Turn signal camera**. To report the problem, photograph every page of **Settings → QR log**.
+If the image freezes, shows the wrong side or covers a vehicle alert, switch off **Turn signal camera** immediately.
+
+To report a problem, cancel the signal and wait for the view to close. Then open **Settings → QR log** and photograph every page. Cancel the signal first even if no picture appeared.
 
 ## Settings
 
@@ -75,6 +77,7 @@ For both directions, the app requests **perspective 7**. We still need to check 
 | `changeState returned, attempt=1 perspective=7` | The first request for perspective 7 returned. Camera access is still unconfirmed. |
 | `Video display authorized` | The app has confirmed that the head unit allows it to show video. |
 | `Live video` | The app received a display confirmation. Check the direction and coverage against the landmarks. |
+| `Fusion request` | The decoder sends this summary when a video request ends. Look for `side=L` for the left rear view or `side=R` for the right. `pairs` counts the combined pictures it produced. |
 
 The app checks the camera as soon as you signal and waits up to three seconds for a reply. If the camera responds but the video service is still starting or the previous turn is still releasing the camera, the app allows time for a retry. In that case the initial check can take up to six seconds. It continues as soon as everything is ready.
 
@@ -82,14 +85,14 @@ The app then allows up to three seconds each to prepare the video, confirm camer
 
 If only the secondary camera status is late, the picture disappears. While the indicator is still on and the primary camera grant is valid, the app allows one second for the status and video receiver to recover. Factory parking views always take priority.
 
-The QR codes contain only the app log. To check whether the side and rear images were paired, see the [decoder log guide](../development.md#on-a-bench-or-with-the-vehicle-in-park).
+If the summary shows `pairs=0`, the decoder produced no combined pictures. Without a summary, the QR log alone cannot tell you whether pairing succeeded. An older video service or a lost log connection can leave the summary out. See the [troubleshooting guide](../development.md#on-a-bench-or-with-the-vehicle-in-park).
 
 </details>
 
 <details>
 <summary>Does the camera stay on after the view closes?</summary>
 
-When the view closes, the app releases the camera, stops decoding video and stops checking the mirror warning lights. With **Turn signal camera** on, it continues to monitor vehicle signals and stays connected to the video service. It requests the camera and starts decoding only when you signal on a selected side. Switching off **Turn signal camera** also stops monitoring and disconnects the service.
+When the view closes, the app releases the camera, stops decoding video and stops checking the mirror warning lights. With **Turn signal camera** on, it continues to monitor vehicle signals and stays connected to the video service. It requests the camera and starts decoding only when you signal on a selected side. Switching off **Turn signal camera** stops monitoring and closes the control connection. The log connection may stay open briefly for the last summary.
 
 </details>
 
