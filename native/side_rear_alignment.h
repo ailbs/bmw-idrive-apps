@@ -90,7 +90,98 @@ class Alignment {
     // The search is finer vertically. Group neighbours before ranking
     // so a single sharp edge cannot displace an entire view.
     static constexpr int MinX = -Cols/32, MaxX = Cols*3/20, MaxY = Rows/6;
+    static constexpr int Bin = 4;
+    static constexpr int FirstX = (Cols/8+1)/2, FirstY = Rows/12;
     using Scores = Match[MaxX-MinX+1][2*MaxY+1];
+
+    static float neighbourhood(const Scores &scores, int dx, int dy, float &support) {
+        float value = 0, upper = 0, lower = 0;
+        for (int i = dx-1; i <= dx+1; ++i) {
+            for (int j = dy-1; j <= dy+1; ++j) {
+                const auto &v = scores[i-MinX][j+MaxY];
+                value += v.support();
+                upper += v.upper;
+                lower += v.lower;
+            }
+        }
+        support = std::min(upper,lower);
+        return value;
+    }
+
+    // Near and distant surfaces give different horizontal matches. When
+    // no isolated peak wins, estimate the displacement of the whole band
+    // instead of selecting the depth of whichever object happens to cross.
+    struct Cluster {
+        float strength = 0;
+        int x = 0, y = 0;
+
+        void consider(int dx, int dy, float value, float support) {
+            if (dx >= FirstX && std::abs(dy) >= FirstY &&
+                support >= 9*0.02f && value > strength) {
+                x = 2*dx;
+                y = dy;
+                strength = value;
+            }
+        }
+
+        // Verify the pitch against the unshifted rows. The upper overlap
+        // avoids the fast relative movement of road markings near the car.
+        bool agrees(const View &a, const View &b, const Mesh &rear, const Mesh &side,
+                    const uint8_t *back, const uint8_t *mirror) const {
+            int error = 0, squared = 0, nominal = 0, count = 0;
+            for (int j = MaxY; j < Rows/2; j += 3) {
+                Mesh::Line base(rear, j*Pitch, 1), level(side, j*Pitch, 1);
+                Mesh::Line tilted(side, (j+y)*Pitch, 1);
+                for (int i = a.first; i < a.end; i += 3) {
+                    if (i+x < b.first || i+x >= b.end) continue;
+                    const int reference = base.read<1>(back, i*Pitch);
+                    nominal += std::abs(reference - level.read<1>(mirror, (i+x)*Pitch));
+                    const int diff = reference - tilted.read<1>(mirror, (i+x)*Pitch);
+                    squared += diff*diff;
+                    error += std::abs(diff);
+                    ++count;
+                }
+            }
+            return squared <= 44*44*count && 8*error < 7*nominal;
+        }
+
+        // Check the quantised shift itself. A prominent response at a
+        // different depth must not lock the initial projection on its own.
+        static bool supported(const Scores &scores, lens::Offset d) {
+            const int x = d.x/(2*Pitch), y = d.y/Pitch;
+            int votes = 0;
+            for (int i = std::max(FirstX, x-Bin); i <= std::min(MaxX, x+Bin); ++i) {
+                for (int j = y-2; j <= y+2; ++j) {
+                    const auto &m = scores[i-MinX][j+MaxY];
+                    votes += std::min(m.upper, m.lower) >= .02f;
+                }
+            }
+            return votes >= Bin;
+        }
+
+        lens::Offset displacement(const Scores &scores, int overlap) const {
+            const int direction = y < 0 ? -1 : 1;
+            float mass = 0, horizontal = 0, vertical = 0;
+            for (int i = FirstX; i <= MaxX; ++i) {
+                for (int j = FirstY; j <= MaxY; ++j) {
+                    const auto &m = scores[i-MinX][MaxY+direction*j];
+                    const float w = std::max(0.f, m.total);
+                    mass += w;
+                    horizontal += 2*i*w;
+                    vertical += j*w;
+                }
+            }
+            constexpr int samples = (MaxX-FirstX+1)*(MaxY-FirstY+1);
+            if (mass < samples*0.015f) return {};
+            // Keep the normal projection until measured parallax exceeds
+            // the common field by at least half its width.
+            const float cellsAcross = horizontal / mass;
+            const int cells = std::min(int(std::ceil(cellsAcross/(2*Bin))), MaxX/Bin-1)*2*Bin;
+            const int dx = cellsAcross > 1.5f*overlap ? cells : std::min(cells, Cols/6);
+            const int dy = std::min(int(vertical/(2*mass)+.5f)*2, Rows/8);
+            return {dx*Pitch, direction*dy*Pitch};
+        }
+    };
 
     static bool distinct(const Scores &scores, int x, int y, float peak) {
         for (int i = MinX; i <= MaxX; ++i)
@@ -132,25 +223,18 @@ public:
 
         float best = 0;
         int x = 0, y = 0;
-        Match support{};
+        float support = 0;
+        Cluster cluster;
         for (int dx = MinX+1; dx < MaxX; ++dx) {
             for (int dy = 1-MaxY; dy < MaxY; ++dy) {
-                float value = 0;
-                Match sum{};
-                for (int i = dx-1; i <= dx+1; ++i) {
-                    for (int j = dy-1; j <= dy+1; ++j) {
-                        const auto &v = scores[i-MinX][j+MaxY];
-                        value += v.support();
-                        sum.upper += v.upper;
-                        sum.lower += v.lower;
-                        sum.total += v.total;
-                    }
-                }
+                float localSupport;
+                const float value = neighbourhood(scores, dx, dy, localSupport);
+                cluster.consider(dx, dy, value, localSupport);
                 if (value > best) {
                     best = value;
                     x = dx;
                     y = dy;
-                    support = sum;
+                    support = localSupport;
                 }
             }
         }
@@ -160,27 +244,19 @@ public:
         if (peak > .3f && x >= 0) {
             const int first = std::max(a.first, b.first-2*x), end = std::min(a.end, b.end-2*x);
             const int mid = (first+end)/2;
-            if (std::min(support.upper, support.lower) < .15f || !distinct(scores, x, y, peak) ||
+            if (support < .15f || !distinct(scores, x, y, peak) ||
                 match(a, b, 2*x, y, first, mid).total < .1f ||
                 match(a, b, 2*x, y, mid, end).total < .1f) return {};
             return {{2*x*Pitch, y*Pitch}, 0, true};
         }
 
-        // For a broad peak, only compensate a displacement that exceeds
-        // the normal overlap tolerance in both axes. Quantise it at the
-        // scale of the search neighbourhood, not the winning pixel.
-        const float low = std::min(support.upper, support.lower)/9;
-        const float mean = support.total/9;
-        if (2*x < Cols/8 || std::abs(y) < Rows/12 || mean < .055f || low < .02f ||
-            !a.enoughDetail(8) || !b.enoughDetail(8)) return {{}, localY};
-
-        // A strong upper match can justify a larger correction in the
-        // distance. Otherwise stay within the original overlap.
-        const bool far = support.upper/9 > .08f && support.upper > support.lower && low > .04f;
-        const int span = std::min((x+2)/4*8, (MaxX/4-1)*8);
-        const int dx = far ? span : std::min(span, Cols/6);
-        const int dy = std::min((std::abs(y)+1)/2*2, Rows/8);
-        return {{dx*Pitch, (y < 0 ? -dy : dy)*Pitch}, 0, mean >= .065f && low >= .035f};
+        if (a.enoughDetail(8) && b.enoughDetail(8) &&
+            cluster.strength >= std::max(.7f*best, 9*.05f) &&
+            cluster.agrees(a, b, rear, side, back, mirror)) {
+            const auto d = cluster.displacement(scores, a.end-b.first);
+            if (d.x) return {d, 0, Cluster::supported(scores, d)};
+        }
+        return {{}, localY};
     }
 };
 } // namespace fusion

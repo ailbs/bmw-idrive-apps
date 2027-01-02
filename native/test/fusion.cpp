@@ -21,6 +21,64 @@ static Bytes tiles(int a, int b) {
     return frame;
 }
 
+// A smooth wide-angle curve may lean, but its slope should not change
+// abruptly between neighbouring grid rows. Coordinates are in 1/64 px.
+static void curvature(bool left) {
+    using namespace fusion::lens;
+    for (bool rear : {true, false}) {
+        Mesh map(left, rear);
+        for (int dx : {0, 176, 240, 256, 304}) {
+            map.build(left, rear, {dx, dx ? -32 : 0});
+            for (int y = Grid; y < Height-Grid; y += Grid) {
+                Mesh::Line a(map, y-Grid, 1), b(map, y, 1), c(map, y+Grid, 1);
+                for (int x = Grid; x < Width; x += Grid) {
+                    const auto p = a.at<1>(x), q = b.at<1>(x), r = c.at<1>(x);
+                    if (q.x < 0 || q.x >= Width/2*64) continue;
+                    assert(std::abs(p.x - 2*q.x + r.x) <= 32);
+                    assert(std::abs(p.y - 2*q.y + r.y) <= 48);
+                    // A narrow upright must not fold over or double in
+                    // width as it passes from one cell to the next.
+                    if (x+Grid == Width) continue;
+                    const int sign = left == rear ? -1 : 1;
+                    const int u = sign*(q.x - b.at<1>(x-Grid).x);
+                    const int v = sign*(b.at<1>(x+Grid).x - q.x);
+                    assert(std::min(u,v) > 0 && std::max(u,v) < 2*std::min(u,v));
+                }
+            }
+        }
+    }
+}
+
+// One frame of low contrast on a stationary pattern should not cause
+// a large handover and an immediate jump back.
+static void contrastDip(bool left) {
+    const fusion::lens::Mesh rear(left, true), side(left, false);
+    for (bool mirror : {true, false}) {
+        fusion::Seam seam(left);
+        seam.bounds(rear, side, 0);
+        Bytes a(Width*Height, 55), b(Width*Height, 78);
+        auto sample = [&](int contrast) {
+            auto &tile = mirror ? b : a;
+            for (int y = 0; y < Height; ++y)
+                for (int x = 0; x < Width/2; ++x)
+                    if ((x/18)%2) tile[y*Width+x] = (mirror ? 78 : 55) + contrast;
+            seam.update(rear, side, a.data(), b.data());
+        };
+        sample(15);
+        for (int contrast : {4, 15}) {
+            int previous[Height];
+            for (int y = 0; y < Height; ++y) previous[y] = seam.cut(y);
+            sample(contrast);
+            for (int y = 0; y < Height; ++y)
+                assert(std::abs(previous[y]-seam.cut(y)) <= 48);
+        }
+    }
+}
+
+static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sampleY, int disparity,
+                        const fusion::Projection *aligned = nullptr, fusion::lens::Offset shift = {},
+                        int vertical = 0);
+
 // Paint the same scene through both lens maps with a known disparity.
 // Repeated stripes have multiple valid matches and must not move the view.
 static void alignment(bool left) {
@@ -64,8 +122,6 @@ static void alignment(bool left) {
     };
     const auto wide = estimate(texture, 240, -32);
     assert(wide.wide() && std::abs(wide.x-240) <= 8 && std::abs(wide.y+32) <= 8);
-    assert(wide.horizontal(0) == wide.x && wide.horizontal(Height) == Width/12);
-    for (int y = 1; y <= Height; ++y) assert(wide.horizontal(y) <= wide.horizontal(y-1));
     const auto partial = estimate([&](int x, int y) {
         return y < Height/2 - 2*fusion::lens::Grid ? texture(x,y) : 48;
     }, 240, -32);
@@ -91,6 +147,16 @@ static void alignment(bool left) {
     early.reset();
     early.render(a.data(), b.data(), current.data());
     assert(current == expected);
+
+    // A confirmed alignment survives a gap. Check both a displaced
+    // foreground and its first picture with no motion history.
+    early.reset();
+    for (int row : {Height/3, 2*Height/3})
+        for (int disparity : {-8*fusion::lens::Grid, 4*fusion::lens::Grid}) {
+            smallTarget(left, false, false, 156, row, disparity, &early, wide);
+            // Both cameras see the target, but it overlaps on very few rows.
+            smallTarget(left, false, false, 156, row, disparity, &early, wide, 12);
+        }
 
     // No votes across a discontinuity. Once the observation window closes
     // a passing foreground must not start another alignment search.
@@ -173,6 +239,26 @@ static void check(bool left) {
     }
 }
 
+// The two colour components share coordinates but occupy different
+// halves of each row. Complementary ramps must stay complementary.
+static void chroma(bool left) {
+    Bytes rear(FrameBytes, 80), side = rear, dst(FrameBytes);
+    for (int y = Height; y < Height*3/2; ++y) {
+        for (int x = 0; x < Width/2; ++x) {
+            const int i = y*Width+x;
+            rear[i] = (x+3*y)%128;
+            side[i] = (2*x+y)%128;
+            rear[i+Width/2] = 255-rear[i];
+            side[i+Width/2] = 255-side[i];
+        }
+    }
+    fusion::Projection view(left);
+    view.render(rear.data(), side.data(), dst.data());
+    for (int y = Height; y < Height*3/2; ++y)
+        for (int i = y*Width; i < y*Width+Width/2; ++i)
+            assert(std::abs(dst[i]+dst[i+Width/2]-255) <= 2);
+}
+
 // Sweep a high-contrast target across both lens footprints. A small
 // disparity simulates movement between the two consecutive exposures.
 static void crossing(bool left) {
@@ -226,13 +312,19 @@ static bool markTarget(const fusion::lens::Mesh::Line &line, uint8_t *tile, int 
 
 // Parallax can put a small object on opposite sides of the seam. While
 // both cameras see the whole object, the output should show it once.
-static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sampleY, int disparity) {
+static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sampleY, int disparity,
+                        const fusion::Projection *aligned, fusion::lens::Offset shift, int vertical) {
     using Mesh = fusion::lens::Mesh;
     Mesh rearMap(left, true), sideMap(left, false);
-    Mesh::Line back(rearMap, sampleY, 1), mirror(sideMap, sampleY, 1);
+    if (aligned) {
+        rearMap.build(left, true, shift);
+        sideMap.build(left, false, shift);
+    }
+    Mesh::Line back(rearMap, sampleY+vertical/2, 1), mirror(sideMap, sampleY-vertical/2, 1);
     const int background = dark ? 48+contrast : 48, target = dark ? 48 : 48+contrast;
     Bytes rear(FrameBytes, background), side(FrameBytes, background), dst(FrameBytes);
-    fusion::Projection view(left);
+    auto open = [&] { return aligned ? *aligned : fusion::Projection(left); };
+    auto view = open();
     auto center = [&](fusion::Projection &projection) {
         projection.render(rear.data(), side.data(), dst.data());
         // Count substantial runs of foreground columns, ignoring thin blend fringes.
@@ -250,7 +342,7 @@ static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sa
         assert(runs == 1);
         return sum / count;
     };
-    int tested = 0, previous = -1;
+    int tested = 0, previous = -1, handovers = 0;
     for (int step = Width/4; step < 3*Width/4; step += 5) {
         const int x = reverse ? Width-step : step;
         std::fill_n(rear.begin(), Width*Height, background);
@@ -261,9 +353,15 @@ static void smallTarget(bool left, bool dark, bool reverse, int contrast, int sa
         if (disparity < 0) {
             // Both copies could be lost in the gap. Keeping just one is
             // insufficient if opening later moves it to the other lens.
-            fusion::Projection fresh(left);
+            auto fresh = open();
             assert(std::abs(current-center(fresh)) <= TargetRadius);
-            if (tested) assert(std::abs(current-previous) <= TargetRadius);
+            // A wide profile can exhaust the usable rear footprint.
+            // The other lens must then take over by the imposed disparity.
+            if (tested && std::abs(current-previous) > TargetRadius) {
+                ++handovers;
+                assert(shift.wide() && handovers == 1);
+                assert(std::abs(current-previous) <= TargetRadius + std::abs(disparity));
+            }
             previous = current;
         }
         // Hold the first valid position through the observation window.
@@ -551,6 +649,10 @@ int main(int argc, char **argv) {
         crossing(true);
         crossing(false);
         for (bool left : {true, false}) {
+            curvature(left);
+            chroma(left);
+            contrastDip(left);
+            smallTarget(left, true, true, 30, 80, 40);
             for (int disparity : {-40, 40}) {
                 smallTarget(left, false, false, 156, 180, disparity);
                 smallTarget(left, true, true, 156, 180, disparity);

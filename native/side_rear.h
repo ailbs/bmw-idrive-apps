@@ -25,18 +25,30 @@ class Projection {
             const Line a(rear_, y, Scale), b(side_, y, Scale);
             const int cut = seam_.cut(y*Scale) / Scale;
             auto p = out + y*W + (left_ ? width-1 : 0);
-            for (int i = 0; i < cut-radius; ++i) p[i*step] = uint8_t(a.read<Scale>(back, i));
-            int delta = 0;
-            for (int i = cut-edge; i < cut+edge; ++i) delta += b.read<Scale>(mirror, i) - a.read<Scale>(back, i);
-            delta /= 2*edge;
-            for (int i = cut-radius; i < cut+radius; ++i) {
-                const int t = std::max(0, std::min(2*edge, i-cut+edge));
-                const int high = (2*edge-t)*a.read<Scale>(back, i) + t*b.read<Scale>(mirror, i);
-                const int low = delta * (i-cut+radius - (radius/edge)*t);
-                const int value = ((radius/edge)*high + low + radius) / (2*radius);
-                p[i*step] = uint8_t(std::max(0,std::min(255, value)));
+            // The atlas stores U and V side by side on the same row.
+            auto copy = [&](const Line &line, const uint8_t *tile, int begin, int end) {
+                for (int i = begin; i < end; ++i) {
+                    const auto sample = line.sample<Scale>(i);
+                    p[i*step] = sample.read(tile);
+                    if (Scale == 2) p[W/2+i*step] = sample.read(tile+W/2);
+                }
+            };
+            copy(a, back, 0, cut-radius);
+            copy(b, mirror, cut+radius, width);
+            // Luma and each chroma component need their own exposure delta.
+            for (int offset = 0; offset < W; offset += width) {
+                int delta = 0;
+                for (int i = cut-edge; i < cut+edge; ++i)
+                    delta += b.read<Scale>(mirror+offset, i) - a.read<Scale>(back+offset, i);
+                delta /= 2*edge;
+                for (int i = cut-radius; i < cut+radius; ++i) {
+                    const int t = std::max(0, std::min(2*edge, i-cut+edge));
+                    const int high = (2*edge-t)*a.read<Scale>(back+offset, i) + t*b.read<Scale>(mirror+offset, i);
+                    const int low = delta * (i-cut+radius - (radius/edge)*t);
+                    const int value = ((radius/edge)*high + low + radius) / (2*radius);
+                    p[offset+i*step] = uint8_t(std::max(0,std::min(255, value)));
+                }
             }
-            for (int i = cut+radius; i < width; ++i) p[i*step] = uint8_t(b.read<Scale>(mirror, i));
             if (Scale == 1) {
                 const int level = seam_.level(y);
                 for (int dx = -160; dx < 160; ++dx) {
@@ -64,8 +76,7 @@ public:
             seam_.bounds(rear_, side_, registration_.wideFraction());
         seam_.update(rear_, side_, rear, side);
         plane<1>(rear, side, dst);
-        for (int offset : {W*H, W*H + W/2})
-            plane<2>(frontRear+offset+W/4, leftRight+offset+(left_ ? 0 : W/4), dst+offset);
+        plane<2>(frontRear+W*H+W/4, leftRight+W*H+(left_ ? 0 : W/4), dst+W*H);
     }
 };
 } // namespace fusion
